@@ -112,14 +112,15 @@ if os.path.exists(ORDERS_FILE):
     with open(ORDERS_FILE, "r", encoding="utf-8") as f:
         orders = json.load(f)
 else:
-    orders = {"list": []}  # [{user_id, name, text, date}]
+    orders = {"list": []}  # [{user_id, name, text, contact, date, dev_msg_id}]
 
 def save_orders():
     with open(ORDERS_FILE, "w", encoding="utf-8") as f:
         json.dump(orders, f, ensure_ascii=False, indent=2)
 
-# Ожидание текста заказа (кто нажал кнопку — от того ждём описание)
-awaiting_order = set()
+# Ожидание заказа: сначала описание, потом контакт
+awaiting_order = set()      # ждём описание заказа
+awaiting_contact = {}       # chat_id -> описание (ждём контакт)
 
 def is_premium(user_id):
     if user_id == DEV_ID:
@@ -316,7 +317,7 @@ def bot_orders(message):
         return
     text = f"💼 Заказы (всего: {len(orders['list'])}):\n\n"
     for o in orders["list"][-10:]:
-        text += f"• {o['date']} — {o['name']}:\n{o['text']}\n\n"
+        text += f"• {o['date']} — {o['name']}:\n{o['text']}\n📞 Контакт: {o.get('contact', 'не указан')}\n\n"
     bot.reply_to(message, text)
 
 # ==================== ЗАКАЗ САЙТА (бесплатно) ====================
@@ -330,7 +331,7 @@ def order_button(message):
         "1. Тема сайта (портфолио, лендинг, магазин...)\n"
         "2. Срок (когда нужен)\n"
         "3. Бюджет (если есть)\n\n"
-        "Я передам всё разработчику, и он ответит 🙂\n"
+        "Напиши одним сообщением 🙂\n"
         "Отменить: напиши «отмена»"
     ))
 
@@ -340,23 +341,62 @@ def order_receive(message):
     if message.text.lower().strip() == "отмена":
         bot.reply_to(message, "Ладно, отменил 🙂 Если передумаешь — снова жми «💼 Заказать сайт».")
         return
+    awaiting_contact[message.chat.id] = message.text
+    bot.reply_to(message, (
+        "Принял! Теперь напиши, как с тобой связаться:\n"
+        "• @юзернейм в Telegram\n"
+        "• или номер телефона\n"
+        "• или напиши «ответь боту» — разработчик напишет тебе через меня\n\n"
+        "Отменить: «отмена»"
+    ))
+
+@bot.message_handler(func=lambda m: m.chat.type == "private" and m.chat.id in awaiting_contact and m.text and not m.text.startswith("/"))
+def order_contact(message):
+    contact = message.text.strip()
+    order_text = awaiting_contact.pop(message.chat.id)
+    if contact.lower() == "отмена":
+        bot.reply_to(message, "Заявку отменил 🙂 Если передумаешь — снова жми «💼 Заказать сайт».")
+        return
     orders["list"].append({
         "user_id": message.from_user.id,
         "name": message.from_user.first_name,
-        "text": message.text,
-        "date": datetime.now().strftime("%d.%m.%Y %H:%M")
+        "text": order_text,
+        "contact": contact,
+        "date": datetime.now().strftime("%d.%m.%Y %H:%M"),
+        "dev_msg_id": 0
     })
     save_orders()
     bot.reply_to(message, "📨 Заявка отправлена разработчику! Он ответит, как увидит.\nПока можешь глянуть примеры работ: /portfolio")
     try:
-        bot.send_message(DEV_ID, (
+        sent = bot.send_message(DEV_ID, (
             f"🔔 НОВЫЙ ЗАКАЗ!\n\n"
-            f"От: {message.from_user.first_name} (id {message.from_user.id})\n"
-            f"Когда: {datetime.now().strftime('%d.%m.%Y %H:%M')}\n\n"
-            f"{message.text}"
+            f"👤 От: {message.from_user.first_name} (id {message.from_user.id})\n"
+            f"📞 Контакт: {contact}\n"
+            f"🕐 Когда: {datetime.now().strftime('%d.%m.%Y %H:%M')}\n\n"
+            f"{order_text}\n\n"
+            f"💬 Ответить клиенту: ответь (reply) на это сообщение — я перешлю ему твоё сообщение."
         ))
+        orders["list"][-1]["dev_msg_id"] = sent.message_id
+        save_orders()
+        dev_replies[sent.message_id] = message.from_user.id
     except Exception:
         pass
+
+# ===== Мост: разработчик отвечает клиенту через reply на уведомление =====
+# (стоит ВЫШЕ болталки, чтобы болталка не перехватила ответы)
+
+dev_replies = {o.get("dev_msg_id", 0): o.get("user_id") for o in orders["list"] if o.get("dev_msg_id")}
+
+@bot.message_handler(func=lambda m: m.from_user.id == DEV_ID and m.chat.type == "private" and m.reply_to_message is not None and not (m.text or "").startswith("/"))
+def dev_reply_to_client(message):
+    client_id = dev_replies.get(message.reply_to_message.message_id)
+    if not client_id:
+        return
+    try:
+        bot.send_message(client_id, f"💬 Ответ разработчика:\n\n{message.text}")
+        bot.reply_to(message, "✅ Отправлено клиенту!")
+    except Exception:
+        bot.reply_to(message, "Не получилось отправить — возможно, клиент заблокировал бота.")
 
 # ==================== ДЕЛА ====================
 
