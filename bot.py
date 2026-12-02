@@ -106,6 +106,21 @@ def register_user(user):
         }
         save_users()
 
+# Заказы
+ORDERS_FILE = "orders_data.json"
+if os.path.exists(ORDERS_FILE):
+    with open(ORDERS_FILE, "r", encoding="utf-8") as f:
+        orders = json.load(f)
+else:
+    orders = {"list": []}  # [{user_id, name, text, date}]
+
+def save_orders():
+    with open(ORDERS_FILE, "w", encoding="utf-8") as f:
+        json.dump(orders, f, ensure_ascii=False, indent=2)
+
+# Ожидание текста заказа (кто нажал кнопку — от того ждём описание)
+awaiting_order = set()
+
 def is_premium(user_id):
     if user_id == DEV_ID:
         return True
@@ -117,7 +132,7 @@ def is_premium(user_id):
 SUB_PRICE_STARS = 100  # цена подписки в звёздах
 
 # Команды, доступные ВСЕМ
-FREE_COMMANDS = {"start", "help", "buy", "sub", "site", "premium", "menu"}
+FREE_COMMANDS = {"start", "help", "buy", "sub", "site", "premium", "menu", "portfolio", "learn"}
 
 # Замок: пускает команду только для Premium
 def premium_only(func):
@@ -143,13 +158,14 @@ def is_muted(chat_id, user_id):
 
 # ==================== КНОПОЧНОЕ МЕНЮ ====================
 
-MAIN_MENU = ["📌 Мои задачи", "📝 Заметки", "🕐 Напоминания", "⚙️ Настройки"]
+MAIN_MENU = ["📌 Мои задачи", "📝 Заметки", "🕐 Напоминания", "💼 Заказать сайт", "⚙️ Настройки"]
 SETTINGS_MENU = ["🔴 Режим занят", "💬 Шаблоны", "🔇 Мут", "⭐ Premium", "⬅️ Меню"]
 
 def main_menu_kb():
     kb = ReplyKeyboardMarkup(resize_keyboard=True)
     kb.row("📌 Мои задачи", "📝 Заметки")
-    kb.row("🕐 Напоминания", "⚙️ Настройки")
+    kb.row("🕐 Напоминания", "💼 Заказать сайт")
+    kb.row("⚙️ Настройки")
     return kb
 
 def settings_kb():
@@ -166,6 +182,9 @@ PREMIUM_TEXT = (
     "🆓 БЕСПЛАТНО у всех:\n"
     "• Справка и меню (/help, кнопки)\n"
     "• Ссылка на сайт с работами (/site)\n"
+    "• Мини-портфолио (/portfolio)\n"
+    "• Мини-урок по сайтам (/learn)\n"
+    "• Заказ сайта (кнопка «Заказать сайт»)\n"
     "• Общение со мной в личке\n\n"
     "💎 С PREMIUM открывается:\n"
     "• 📌 Дела: /add, /todo, /done, /clear\n"
@@ -186,17 +205,50 @@ HELP_TEXT = (
     "⭐ Premium открывает все команды!\n"
     "Подробнее и купить: /premium или /buy\n\n"
     "Или нажимай кнопки под полем ввода:\n"
-    "📌 Мои задачи • 📝 Заметки • 🕐 Напоминания • ⚙️ Настройки\n\n"
+    "📌 Мои задачи • 📝 Заметки • 🕐 Напоминания\n"
+    "💼 Заказать сайт • ⚙️ Настройки\n\n"
+    "💼 Заказы: /site, /portfolio — сайт и примеры работ\n"
+    "🚀 Урок: /learn — как сделать свой первый сайт\n\n"
     "📌 Дела: /add, /todo, /done, /clear\n"
     "📝 Заметки: /note, /notes\n"
     "🕐 Напоминания: /remind, /reminds, /voice, /stats\n"
     "⏰ Расписание: /sched, /schedules, /unsched\n"
     "🔴 Режим «занят»: /busy, /free, /setreply\n"
     "💬 Шаблоны: /newtpl, /tpl\n"
-    "🔇 Мут: /mute, /unmute\n"
-    "💼 Заказы: /site — мой сайт с работами\n\n"
+    "🔇 Мут: /mute, /unmute\n\n"
     "💬 А поболтать со мной можно и без Premium!"
 )
+
+PORTFOLIO_TEXT = (
+    "💼 Моё мини-портфолио (примеры работ):\n\n"
+    "1. Сайт-витрина с проектами\n👉 " + SITE_LINK + "\n\n"
+    "Что я делаю:\n"
+    "• Сайты-визитки и лендинги\n"
+    "• Портфолио для школьников и новичков\n"
+    "• Презентации\n\n"
+    "Хочешь такой же сайт? Нажми «💼 Заказать сайт»\nили посмотри подробности: /site"
+)
+
+LEARN_TEXT = (
+    "🚀 Как сделать простой сайт за 15 минут:\n\n"
+    "1️⃣ Открой CodePen (бесплатно, регистрация не нужна)\n"
+    "2️⃣ В поле HTML напиши:\n"
+    "<h1>Мой первый сайт</h1>\n"
+    "<p>Привет, мир!</p>\n\n"
+    "3️⃣ В поле CSS добавь:\n"
+    "body { background: #282c34; color: white; text-align: center; padding-top: 100px; font-family: Arial; }\n\n"
+    "4️⃣ Готово — справа уже живой сайт! 🎉\n\n"
+    "Мой шаблон для примера (можно копировать):\n👉 " + SITE_LINK + "\n\n"
+    "Не хочется возиться самому? Нажми «💼 Заказать сайт» — сделаю за тебя 😉"
+)
+
+ORDER_TEMPLATES = [
+    ("спасибо", "Спасибо за заявку! Получил, изучу и отвечу в ближайшее время 🙂"),
+    ("срок", "Срок зависит от сложности. Обычно простой сайт — 1–2 дня. Скажите тему — назову точнее."),
+    ("цена", "Цена зависит от объёма: простая визитка — дешевле, лендинг с разделами — дороже. Напишите тему, и я назову цену."),
+    ("примеры", "Примеры моих работ можно посмотреть здесь:\n" + SITE_LINK),
+    ("правки", "Правки — бесплатно! Скажите, что изменить, и я поправлю."),
+]
 
 # ==================== КОМАНДЫ ====================
 
@@ -212,6 +264,16 @@ def help_cmd(message):
 @bot.message_handler(commands=["menu"])
 def menu_cmd(message):
     bot.send_message(message.chat.id, "Главное меню 👇", reply_markup=main_menu_kb())
+
+# ==================== ПОРТФОЛИО И УРОК (бесплатно) ====================
+
+@bot.message_handler(commands=["portfolio"])
+def portfolio_cmd(message):
+    bot.reply_to(message, PORTFOLIO_TEXT)
+
+@bot.message_handler(commands=["learn"])
+def learn_cmd(message):
+    bot.reply_to(message, LEARN_TEXT)
 
 # ==================== ССЫЛКА НА САЙТ (бесплатно) ====================
 
@@ -231,18 +293,70 @@ def premium_info(message):
 @bot.message_handler(commands=["users"])
 def bot_users(message):
     if message.from_user.id != DEV_ID:
-        return  # молчим — чужие не узнают, что команда существует
+        return
     total = len(users_data["users"])
     payed = sum(1 for uid in users_data["users"] if is_premium(int(uid)) and int(uid) != DEV_ID)
     text = "📊 Статистика бота (видна только тебе):\n\n"
     text += f"👥 Всего пользователей: {total}\n"
-    text += f"⭐ С Premium (кроме тебя): {payed}\n\n"
+    text += f"⭐ С Premium (кроме тебя): {payed}\n"
+    text += f"💼 Всего заказов: {len(orders['list'])}\n\n"
     if users_data["users"]:
         text += "Последние 10 пользователей:\n"
         recent = list(users_data["users"].items())[-10:]
         for uid, info in recent:
             text += f"• {info['name']} (id {uid}) — с {info['first_seen']}\n"
     bot.reply_to(message, text)
+
+@bot.message_handler(commands=["orders"])
+def bot_orders(message):
+    if message.from_user.id != DEV_ID:
+        return
+    if not orders["list"]:
+        bot.reply_to(message, "Заказов пока нет. Как появятся — увидишь их здесь.")
+        return
+    text = f"💼 Заказы (всего: {len(orders['list'])}):\n\n"
+    for o in orders["list"][-10:]:
+        text += f"• {o['date']} — {o['name']}:\n{o['text']}\n\n"
+    bot.reply_to(message, text)
+
+# ==================== ЗАКАЗ САЙТА (бесплатно) ====================
+
+@bot.message_handler(func=lambda m: m.chat.type == "private" and m.text == "💼 Заказать сайт")
+def order_button(message):
+    register_user(message.from_user)
+    awaiting_order.add(message.chat.id)
+    bot.reply_to(message, (
+        "Отлично! Опиши заказ одним сообщением:\n\n"
+        "1. Тема сайта (портфолио, лендинг, магазин...)\n"
+        "2. Срок (когда нужен)\n"
+        "3. Бюджет (если есть)\n\n"
+        "Я передам всё разработчику, и он ответит 🙂\n"
+        "Отменить: напиши «отмена»"
+    ))
+
+@bot.message_handler(func=lambda m: m.chat.type == "private" and m.chat.id in awaiting_order and m.text and not m.text.startswith("/"))
+def order_receive(message):
+    awaiting_order.discard(message.chat.id)
+    if message.text.lower().strip() == "отмена":
+        bot.reply_to(message, "Ладно, отменил 🙂 Если передумаешь — снова жми «💼 Заказать сайт».")
+        return
+    orders["list"].append({
+        "user_id": message.from_user.id,
+        "name": message.from_user.first_name,
+        "text": message.text,
+        "date": datetime.now().strftime("%d.%m.%Y %H:%M")
+    })
+    save_orders()
+    bot.reply_to(message, "📨 Заявка отправлена разработчику! Он ответит, как увидит.\nПока можешь глянуть примеры работ: /portfolio")
+    try:
+        bot.send_message(DEV_ID, (
+            f"🔔 НОВЫЙ ЗАКАЗ!\n\n"
+            f"От: {message.from_user.first_name} (id {message.from_user.id})\n"
+            f"Когда: {datetime.now().strftime('%d.%m.%Y %H:%M')}\n\n"
+            f"{message.text}"
+        ))
+    except Exception:
+        pass
 
 # ==================== ДЕЛА ====================
 
@@ -515,6 +629,18 @@ def use_template(message):
     else:
         bot.reply_to(message, "Такого шаблона нет. Добавить: /newtpl " + key + " текст ответа")
 
+# ===== Готовые шаблоны для ответов клиентам (только для разработчика) =====
+
+@bot.message_handler(commands=["otpl"])
+def order_templates_cmd(message):
+    if message.from_user.id != DEV_ID:
+        return
+    text = "💬 Готовые ответы для клиентов (копируй и вставляй):\n\n"
+    for key, tpl in ORDER_TEMPLATES:
+        text += f"🔹 {key}:\n«{tpl}»\n\n"
+    text += "Чтобы шаблон был всегда под рукой — сохрани его себе: /note текст"
+    bot.reply_to(message, text)
+
 # ==================== МУТ (группа + личка) ====================
 
 @bot.message_handler(commands=["mute"])
@@ -628,6 +754,10 @@ def remove_schedule(message):
 
 @bot.message_handler(func=lambda m: m.chat.type == "private" and m.text in MAIN_MENU)
 def main_menu_buttons(message):
+    if message.text == "💼 Заказать сайт":
+        order_button(message)
+        return
+
     if message.text == "⚙️ Настройки":
         bot.send_message(message.chat.id, "Настройки — выбирай раздел 👇", reply_markup=settings_kb())
         return
@@ -663,7 +793,7 @@ def settings_buttons(message):
         status = "ВКЛЮЧЁН 🔴" if busy["on"] else "ВЫКЛЮЧЕН 🟢"
         bot.reply_to(message, f"Режим «занят»: {status}\n\nВключить: /busy\nВыключить: /free\nСменить автоответ: /setreply текст")
     elif message.text == "💬 Шаблоны":
-        bot.reply_to(message, "💬 Шаблоны — готовые ответы одним словом.\n\nСоздать: /newtpl ключ текст\nПоказать: /tpl ключ\nСписок: /tpl")
+        bot.reply_to(message, "💬 Шаблоны — готовые ответы одним словом.\n\nСоздать: /newtpl ключ текст\nПоказать: /tpl ключ\nСписок: /tpl\n\nГотовые шаблоны для клиентов: /otpl")
     elif message.text == "🔇 Мут":
         bot.reply_to(message, "🔇 Мут — для групп и лички.\n\nВ группе: ответь /mute на сообщение нарушителя (нужны права админа у бота).\nВ личке: /mute включает тишину, /unmute выключает.")
 
@@ -676,9 +806,13 @@ def talk(message):
     name = message.from_user.first_name
 
     if "сайт" in text or "заказ" in text or "заказать" in text:
-        bot.reply_to(message, f"💼 Делаю сайты и презентации! Всё подробнее у меня на сайте:\n{SITE_LINK}\nЕсли хочешь заказать — напиши тему и срок 🙂")
+        bot.reply_to(message, f"💼 Делаю сайты и презентации! Всё подробнее у меня на сайте:\n{SITE_LINK}\nЕсли хочешь заказать — нажми «💼 Заказать сайт» или напиши тему и срок 🙂")
     elif "премиум" in text or "подписку" in text or "premium" in text:
         bot.reply_to(message, PREMIUM_TEXT.replace("{price}", f"{SUB_PRICE_STARS} ⭐"))
+    elif "портфолио" in text or "примеры" in text or "работы" in text:
+        bot.reply_to(message, PORTFOLIO_TEXT)
+    elif "научить" in text or "научись" in text or "как сделать сайт" in text:
+        bot.reply_to(message, LEARN_TEXT)
     elif "привет" in text or "здравствуй" in text or "хай" in text:
         bot.reply_to(message, random.choice([
             f"Привет, {name}! 👋 Как дела?",
@@ -717,7 +851,7 @@ def talk(message):
             "Ага, понял! Расскажи ещё 🙂",
             "Интересно! А почему так?",
             "Понял тебя. А что дальше было?",
-            f"Кстати, если нужен сайт или презентация — вот мой сайт: {SITE_LINK}",
+            f"Кстати, если нужен сайт или презентация — жми «💼 Заказать сайт» 🙂",
         ]))
 
 # ==================== АВТО-РЕАКЦИИ В ГРУППАХ ====================
@@ -740,8 +874,8 @@ def group_auto_reaction(message):
     if any(o in text for o in order_keywords):
         bot.reply_to(message, (
             f"💼 Слышал про заказ! Я делаю сайты и презентации.\n"
-            f"Примеры работ и заявка здесь: {SITE_LINK}\n\n"
-            "Или напиши прямо сюда:\n"
+            f"Примеры работ: {SITE_LINK}\n\n"
+            "Напиши мне в личку:\n"
             "• Тему\n"
             "• Дедлайн\n"
             "• Бюджет (если есть)"
@@ -751,7 +885,7 @@ def group_auto_reaction(message):
     # 3. Про код и CodePen
     code_keywords = ["код", "codepen", "html", "css", "как сделать сайт"]
     if any(k in text for k in code_keywords):
-        bot.reply_to(message, "🧑‍💻 Могу подсказать по коду! А примеры сайтов — на моём сайте: " + SITE_LINK)
+        bot.reply_to(message, "🧑‍💻 Могу подсказать по коду! А в /learn — короткий урок, как сделать свой первый сайт.")
         return
 
     # 4. Приветствия
@@ -823,8 +957,53 @@ def scheduler_loop():
         check_schedules()
         time.sleep(20)
 
+# Ежедневный отчёт разработчику — раз в день около 21:00
+REPORT_FILE = "report_data.json"
+if os.path.exists(REPORT_FILE):
+    with open(REPORT_FILE, "r", encoding="utf-8") as f:
+        report_data = json.load(f)
+else:
+    report_data = {"last_report": "", "prev_total": 0}
+
+def save_report():
+    with open(REPORT_FILE, "w", encoding="utf-8") as f:
+        json.dump(report_data, f, ensure_ascii=False, indent=2)
+
+def send_daily_report():
+    today = datetime.now().strftime("%Y-%m-%d")
+    if report_data.get("last_report") == today:
+        return
+    if datetime.now().hour < 21:
+        return
+    total = len(users_data["users"])
+    new_users = total - report_data.get("prev_total", 0)
+    today_str = datetime.now().strftime("%d.%m.%Y")
+    new_orders = sum(1 for o in orders["list"] if o["date"].startswith(today_str))
+    new_premium = sum(1 for uid, exp in premium["users"].items()
+                      if uid in users_data["users"] and users_data["users"][uid]["first_seen"].startswith(today_str))
+    try:
+        bot.send_message(DEV_ID, (
+            f"📈 Ежедневный отчёт за {today_str}:\n\n"
+            f"👥 Новых пользователей: {new_users}\n"
+            f"🌍 Всего пользователей: {total}\n"
+            f"💼 Новых заказов: {new_orders}\n"
+            f"⭐ Новых Premium: {new_premium}\n\n"
+            f"Подробнее: /users и /orders"
+        ))
+    except Exception:
+        pass
+    report_data["last_report"] = today
+    report_data["prev_total"] = total
+    save_report()
+
+def report_loop():
+    while True:
+        send_daily_report()
+        time.sleep(600)
+
 threading.Thread(target=reminder_loop, daemon=True).start()
 threading.Thread(target=scheduler_loop, daemon=True).start()
+threading.Thread(target=report_loop, daemon=True).start()
 
 print("Zodyx на связи! 🗂 (Ctrl+C чтобы остановить)")
 bot.infinity_polling()
