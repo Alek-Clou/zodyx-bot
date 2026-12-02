@@ -85,6 +85,27 @@ def save_premium():
     with open(SUB_FILE, "w", encoding="utf-8") as f:
         json.dump(premium, f, ensure_ascii=False, indent=2)
 
+# Учёт пользователей бота
+USERS_FILE = "users_data.json"
+if os.path.exists(USERS_FILE):
+    with open(USERS_FILE, "r", encoding="utf-8") as f:
+        users_data = json.load(f)
+else:
+    users_data = {"users": {}}  # {user_id: {"name": ..., "first_seen": ...}}
+
+def save_users():
+    with open(USERS_FILE, "w", encoding="utf-8") as f:
+        json.dump(users_data, f, ensure_ascii=False, indent=2)
+
+def register_user(user):
+    uid = str(user.id)
+    if uid not in users_data["users"]:
+        users_data["users"][uid] = {
+            "name": user.first_name,
+            "first_seen": datetime.now().strftime("%d.%m.%Y %H:%M")
+        }
+        save_users()
+
 def is_premium(user_id):
     if user_id == DEV_ID:
         return True
@@ -101,6 +122,7 @@ FREE_COMMANDS = {"start", "help", "buy", "sub", "site", "premium", "menu"}
 # Замок: пускает команду только для Premium
 def premium_only(func):
     def wrapper(message):
+        register_user(message.from_user)
         if message.text and message.text.startswith("/"):
             cmd = message.text.split()[0].split("@")[0][1:]
             if cmd not in FREE_COMMANDS and not is_premium(message.from_user.id):
@@ -180,6 +202,7 @@ HELP_TEXT = (
 
 @bot.message_handler(commands=["start"])
 def start(message):
+    register_user(message.from_user)
     bot.reply_to(message, "Привет! Я Zodyx — твой AI-секретарь 🗂\n\nНиже кнопки меню — жми и управляй без команд.\nПолная справка: /help", reply_markup=main_menu_kb())
 
 @bot.message_handler(commands=["help"])
@@ -202,6 +225,24 @@ def send_site(message):
 @bot.message_handler(commands=["premium"])
 def premium_info(message):
     bot.reply_to(message, PREMIUM_TEXT.replace("{price}", f"{SUB_PRICE_STARS} ⭐"))
+
+# ==================== СТАТИСТИКА (видна только разработчику) ====================
+
+@bot.message_handler(commands=["users"])
+def bot_users(message):
+    if message.from_user.id != DEV_ID:
+        return  # молчим — чужие не узнают, что команда существует
+    total = len(users_data["users"])
+    payed = sum(1 for uid in users_data["users"] if is_premium(int(uid)) and int(uid) != DEV_ID)
+    text = "📊 Статистика бота (видна только тебе):\n\n"
+    text += f"👥 Всего пользователей: {total}\n"
+    text += f"⭐ С Premium (кроме тебя): {payed}\n\n"
+    if users_data["users"]:
+        text += "Последние 10 пользователей:\n"
+        recent = list(users_data["users"].items())[-10:]
+        for uid, info in recent:
+            text += f"• {info['name']} (id {uid}) — с {info['first_seen']}\n"
+    bot.reply_to(message, text)
 
 # ==================== ДЕЛА ====================
 
@@ -353,10 +394,10 @@ def successful_payment(message):
 @bot.message_handler(commands=["sub"])
 def sub_status(message):
     if is_premium(message.from_user.id):
-        exp = premium["users"].get(str(message.from_user.id), "")
         if message.from_user.id == DEV_ID:
             bot.reply_to(message, "⭐ У тебя Zodyx Premium! Статус: разработчик — действует навсегда.\nВсе команды открыты: /help")
         else:
+            exp = premium["users"][str(message.from_user.id)]
             bot.reply_to(message, f"⭐ У тебя Zodyx Premium! Действует до {exp[:10]}.\nВсе команды открыты: /help")
     else:
         bot.reply_to(message, f"У тебя пока нет Premium.\nЧто даёт Premium: /premium\nКупить: /buy ({SUB_PRICE_STARS} ⭐ за 30 дней)")
@@ -630,6 +671,7 @@ def settings_buttons(message):
 
 @bot.message_handler(func=lambda m: m.chat.type == "private" and m.text and not m.text.startswith("/") and not busy["on"] and not local_mute.get("on", False))
 def talk(message):
+    register_user(message.from_user)
     text = message.text.lower()
     name = message.from_user.first_name
 
@@ -682,6 +724,7 @@ def talk(message):
 
 @bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text and not m.text.startswith("/") and not is_muted(m.chat.id, m.from_user.id))
 def group_auto_reaction(message):
+    register_user(message.from_user)
     text = message.text.lower()
     name = message.from_user.first_name
     me = bot.get_me()
