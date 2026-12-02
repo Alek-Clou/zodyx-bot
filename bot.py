@@ -9,7 +9,6 @@ from telebot.types import LabeledPrice, ReplyKeyboardMarkup
 
 import os
 TOKEN = os.environ.get("BOT_TOKEN")
-
 # Ссылка на твой сайт для заказов
 SITE_LINK = "https://codepen.io/zflffgaw-the-builder/pen/01a2359c-1e90-71c2-9692-42555ecc09ed/debug/"
 
