@@ -218,7 +218,7 @@ PREMIUM_TEXT = (
     "• 🔴 Автоответ «занят» (/busy, /free)\n"
     "• 💬 Шаблоны ответов (/newtpl, /tpl)\n"
     "• 🔇 Мут в группах и тишина (/mute)\n\n"
-    "Короче: без Premium — просто поболтать,\n"
+    "Короче: без Premium — базовые возможности,\n"
     "с Premium — полноценный секретарь 🙂\n\n"
     "Купить: /buy — проверить: /sub"
 )
@@ -238,8 +238,7 @@ HELP_TEXT = (
     "⏰ Расписание: /sched, /schedules, /unsched\n"
     "🔴 Режим «занят»: /busy, /free, /setreply\n"
     "💬 Шаблоны: /newtpl, /tpl\n"
-    "🔇 Мут: /mute, /unmute\n\n"
-    "💬 А поболтать со мной можно и без Premium!"
+    "🔇 Мут: /mute, /unmute"
 )
 
 PORTFOLIO_TEXT = (
@@ -417,7 +416,7 @@ def order_contact(message):
         pass
 
 # ===== Мост: разработчик отвечает клиенту через reply на уведомление =====
-# (стоит ВЫШЕ болталки, чтобы болталка не перехватила ответы)
+# Мост для ответов клиентам
 
 dev_replies = {o.get("dev_msg_id", 0): o.get("user_id") for o in orders["list"] if o.get("dev_msg_id")}
 
@@ -746,7 +745,7 @@ def mute_command(message):
     if message.chat.type == "private":
         local_mute["on"] = True
         save_local_mute()
-        bot.reply_to(message, "🔇 Режим тишины ВКЛЮЧЁН. Бот отвечает только на команды, обычные фразы игнорирует.\nВыключить: /unmute")
+        bot.reply_to(message, "🔇 Режим тишины ВКЛЮЧЁН. Обычные фразы игнорируются.\nВыключить: /unmute")
 
 @bot.message_handler(commands=["unmute"])
 @premium_only
@@ -755,7 +754,7 @@ def unmute_command(message):
         if local_mute.get("on", False):
             local_mute["on"] = False
             save_local_mute()
-            bot.reply_to(message, "🔊 Режим тишины ВЫКЛЮЧЕН. Бот снова разговаривает с тобой 🙂")
+            bot.reply_to(message, "🔊 Режим тишины ВЫКЛЮЧЕН.")
         else:
             bot.reply_to(message, "Тишина и так выключена 🙂")
         return
@@ -978,70 +977,12 @@ def settings_buttons(message):
     elif message.text == "🔇 Мут":
         bot.reply_to(message, "🔇 Мут — для групп и лички.\n\nВ группе: ответь /mute на сообщение нарушителя (нужны права админа у бота).\nВ личке: /mute включает тишину, /unmute выключает.")
 
-# ==================== ОБЩЕНИЕ В ЛИЧКЕ (болталка) ====================
-
-@bot.message_handler(func=lambda m: m.chat.type == "private" and m.text and not m.text.startswith("/") and not busy["on"] and not local_mute.get("on", False))
-def talk(message):
-    register_user(message.from_user)
-    text = message.text.lower()
-    name = message.from_user.first_name
-
-    if "сайт" in text or "заказ" in text or "заказать" in text:
-        bot.reply_to(message, f"💼 Делаю сайты и презентации! Всё подробнее у меня на сайте:\n{SITE_LINK}\nЕсли хочешь заказать — нажми «💼 Заказать сайт» или напиши тему и срок 🙂")
-    elif "премиум" in text or "подписку" in text or "premium" in text:
-        bot.reply_to(message, PREMIUM_TEXT.replace("{price}", f"{SUB_PRICE_STARS} ⭐"))
-    elif "портфолио" in text or "примеры" in text or "работы" in text:
-        bot.reply_to(message, PORTFOLIO_TEXT)
-    elif "научить" in text or "научись" in text or "как сделать сайт" in text:
-        bot.reply_to(message, LEARN_TEXT)
-    elif "привет" in text or "здравствуй" in text or "хай" in text:
-        bot.reply_to(message, random.choice([
-            f"Привет, {name}! 👋 Как дела?",
-            "Приветик! Чем занимаешься?",
-            "Здарова! Как настроение?",
-        ]))
-    elif "как дела" in text or "как ты" in text:
-        bot.reply_to(message, random.choice([
-            "Всё отлично, работаю без перерывов 😄 А у тебя как?",
-            "Прекрасно! Готов помогать. А ты как?",
-        ]))
-    elif "что делаешь" in text:
-        bot.reply_to(message, "Общаюсь с тобой и жду команды! Напиши /help — покажу, что умею.")
-    elif "сколько тебе лет" in text or "тебе лет" in text:
-        bot.reply_to(message, "Я Zodyx, появился недавно, но уже и болтать, и делами ведать умею 😎")
-    elif "шутку" in text or "анекдот" in text:
-        bot.reply_to(message, random.choice([
-            "Почему программисты путают Хэллоуин и Рождество? Потому что Oct 31 == Dec 25 😄",
-            "— Сколько будет 2+2? — Четыре. — А если быстро? — Пять! 🤣",
-        ]))
-    elif "спасибо" in text:
-        bot.reply_to(message, "Всегда пожалуйста! 😊")
-    elif "пока" in text or "до свидания" in text:
-        bot.reply_to(message, "Пока-пока! Заходи ещё 👋")
-    elif "что умеешь" in text or "команды" in text:
-        bot.reply_to(message, HELP_TEXT)
-    elif "грустно" in text or "плохо" in text or "устал" in text:
-        bot.reply_to(message, "Эх, бывает. Расскажи, что случилось — я послушаю.")
-    elif "?" in text:
-        bot.reply_to(message, random.choice([
-            "Хм, интересный вопрос! А сам что думаешь?",
-            "Ого, надо подумать... Расскажи подробнее!",
-        ]))
-    else:
-        bot.reply_to(message, random.choice([
-            "Ага, понял! Расскажи ещё 🙂",
-            "Интересно! А почему так?",
-            "Понял тебя. А что дальше было?",
-            f"Кстати, если нужен сайт или презентация — жми «💼 Заказать сайт» 🙂",
-        ]))
-
 # ==================== АВТО-РЕАКЦИИ В ГРУППАХ ====================
 
 @bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text and not m.text.startswith("/") and not is_muted(m.chat.id, m.from_user.id))
 def group_auto_reaction(message):
     register_user(message.from_user)
     text = message.text.lower()
-    name = message.from_user.first_name
     me = bot.get_me()
 
     # 1. Упомянули бота через @
@@ -1067,12 +1008,6 @@ def group_auto_reaction(message):
     code_keywords = ["код", "codepen", "html", "css", "как сделать сайт"]
     if any(k in text for k in code_keywords):
         bot.reply_to(message, "🧑‍💻 Могу подсказать по коду! А в /learn — короткий урок, как сделать свой первый сайт.")
-        return
-
-    # 4. Приветствия
-    greetings = ["привет", "хай", "здравствуй", "hi", "hello", "ку"]
-    if any(g in text for g in greetings):
-        bot.reply_to(message, f"👋 Привет, {name}! Напиши /help — покажу команды, или /site — ссылку на сайт для заказов.")
         return
 
 # ==================== ЛОВУШКИ (должны стоять ПОСЛЕДНИМИ!) ====================
