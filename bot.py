@@ -143,6 +143,8 @@ def resolve_target_id(text):
 # Ожидание заказа: сначала описание, потом контакт
 awaiting_order = set()      # ждём описание заказа
 awaiting_contact = {}       # chat_id -> описание (ждём контакт)
+awaiting_prepay = {}        # chat_id -> индекс заказа, ждём решение по предоплате
+ORDER_PREPAY_STARS = 200    # предоплата за заказ в звёздах
 
 def is_premium(user_id):
     if user_id == DEV_ID:
@@ -350,7 +352,11 @@ def bot_orders(message):
         return
     text = f"💼 Заказы (всего: {len(orders['list'])}):\n\n"
     for o in orders["list"][-10:]:
-        text += f"• {o['date']} — {o['name']}:\n{o['text']}\n📞 Контакт: {o.get('contact', 'не указан')}\n\n"
+        pay_mark = " 💰 ОПЛАЧЕН" if o.get("paid") else ""
+        text += f"• {o['date']} — {o['name']}{pay_mark}:\n{o['text']}\n📞 Контакт: {o.get('contact', 'не указан')}\n"
+        if o.get("paid"):
+            text += f"💰 Предоплата: {o.get('paid_amount', ORDER_PREPAY_STARS)} ⭐ ({o.get('paid_date', '')})\n"
+        text += "\n"
     bot.reply_to(message, text)
 
 # ==================== ЗАКАЗ САЙТА (бесплатно) ====================
@@ -400,6 +406,26 @@ def order_contact(message):
     })
     save_orders()
     bot.reply_to(message, "📨 Заявка отправлена разработчику! Он ответит, как увидит.\nПока можешь глянуть примеры работ: /portfolio")
+    # Предоплата через Telegram Stars (по желанию клиента)
+    order_idx = len(orders["list"]) - 1
+    awaiting_prepay[message.chat.id] = order_idx
+    bot.send_message(message.chat.id, (
+        f"💰 Хочешь сразу внести предоплату за заказ — {ORDER_PREPAY_STARS} ⭐?\n"
+        "Оплатишь — я увижу пометку «оплачено» и возьмусь за заказ в первую очередь.\n"
+        "Не хочешь сейчас — просто не нажимай кнопку: заявка всё равно принята."
+    ))
+    try:
+        bot.send_invoice(
+            message.chat.id,
+            title="Предоплата за заказ",
+            description="Предоплата за заказ сайта — начало работы в приоритете",
+            invoice_payload=f"order_prepay_{order_idx}",
+            provider_token="",   # для Stars токен провайдера не нужен
+            currency="XTR",      # XTR = Telegram Stars
+            prices=[LabeledPrice(label="Предоплата за заказ", amount=ORDER_PREPAY_STARS)]
+        )
+    except Exception:
+        pass
     try:
         sent = bot.send_message(DEV_ID, (
             f"🔔 НОВЫЙ ЗАКАЗ!\n\n"
@@ -568,6 +594,30 @@ def pre_checkout(query):
 
 @bot.message_handler(content_types=["successful_payment"])
 def successful_payment(message):
+    payload = message.successful_payment.invoice_payload
+    if payload.startswith("order_prepay_"):
+        try:
+            idx = int(payload.split("_", 2)[2])
+            o = orders["list"][idx]
+            o["paid"] = True
+            o["paid_amount"] = message.successful_payment.total_amount
+            o["paid_date"] = datetime.now().strftime("%d.%m.%Y %H:%M")
+            save_orders()
+        except Exception:
+            o = None
+        awaiting_prepay.pop(message.chat.id, None)
+        bot.reply_to(message, "💰 Предоплата получена! Заказ помечен как оплаченный — берусь за него в первую очередь.")
+        try:
+            bot.send_message(DEV_ID, (
+                "💰 ПРЕДОПЛАТА ПО ЗАКАЗУ!\n\n"
+                f"👤 От: {message.from_user.first_name} (id {message.from_user.id})\n"
+                f"💵 Сумма: {message.successful_payment.total_amount} ⭐\n"
+                f"🕐 Когда: {datetime.now().strftime('%d.%m.%Y %H:%M')}\n\n"
+                f"📝 Заказ:\n{o['text'] if o else '—'}"
+            ))
+        except Exception:
+            pass
+        return
     exp = datetime.now() + timedelta(days=30)
     exp_str = exp.strftime("%Y-%m-%d %H:%M")
     premium["users"][str(message.from_user.id)] = exp_str
