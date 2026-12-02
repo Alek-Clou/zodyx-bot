@@ -12,28 +12,29 @@ bot = telebot.TeleBot(TOKEN)
 @bot.message_handler(commands=['start'])
 def send_welcome(message):
     markup = types.ReplyKeyboardMarkup(resize_keyboard=True)
-    btn1 = types.KeyboardButton("🤖 Премиум")
-    btn2 = types.KeyboardButton("❓ Помощь")
+    # <-- СЮДА напиши названия своих старых кнопок
+    btn1 = types.KeyboardButton("🛍 Товары")
+    btn2 = types.KeyboardButton("🎧 Поддержка")
     markup.add(btn1, btn2)
-    
+
     bot.reply_to(
         message,
         "Привет! Я Zodyx-бот. Чем могу помочь?\nВыбери кнопку или напиши вопрос.",
         reply_markup=markup
     )
 
-@bot.message_handler(func=lambda message: message.text == "🤖 Премиум")
-def premium_info(message):
+@bot.message_handler(func=lambda message: message.text == "🛍 Товары")
+def catalog(message):
     bot.reply_to(
         message,
-        "Премиум даёт доступ ко всем командам без ограничений и приоритетную обработку запросов.\nХочешь оформить?"
+        "Вот наш каталог товаров:\n— пока тут пусто, но скоро появится ассортимент!"
     )
 
-@bot.message_handler(func=lambda message: message.text == "❓ Помощь")
-def help_info(message):
+@bot.message_handler(func=lambda message: message.text == "🎧 Поддержка")
+def support(message):
     bot.reply_to(
         message,
-        "Я умею отвечать на вопросы, помогать с кодом и подсказывать идеи.\nНапиши, что нужно — помогу!"
+        "Напиши свой вопрос — и я отвечу. Если проблема серьёзная, опиши её подробнее."
     )
 
 print("Zodyx на связи! 🗂")
