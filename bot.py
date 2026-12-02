@@ -9,52 +9,87 @@ if not TOKEN:
 
 bot = telebot.TeleBot(TOKEN)
 
+# Подписки хранятся в памяти: после перезапуска сбросятся.
+# Для старта нормально, дальше можно подключить базу.
+premium_users = set()
+pending_payment = set()
+
 @bot.message_handler(commands=['start'])
 def send_welcome(message):
     markup = types.ReplyKeyboardMarkup(resize_keyboard=True)
-    # <-- СЮДА названия своих 4 кнопок (можно менять текст)
-    btn1 = types.KeyboardButton("🛍 Товары")
-    btn2 = types.KeyboardButton("🛒 Купить")
-    btn3 = types.KeyboardButton("ℹ️ О нас")
-    btn4 = types.KeyboardButton("🎧 Поддержка")
-    markup.add(btn1, btn2, btn3, btn4)
+    btn1 = types.KeyboardButton("🤖 Премиум")
+    btn2 = types.KeyboardButton("❓ Помощь")
+    markup.add(btn1, btn2)
 
     bot.reply_to(
         message,
-        "Привет! Я Zodyx-бот. Чем могу помочь?\nВыбери кнопку или напиши вопрос.",
+        "Привет! Я Zodyx-бот. Чем могу помочь?\nВыбери кнопку или напиши /help.",
         reply_markup=markup
     )
 
-# Дальше — реакция на каждую кнопку.
-# ВАЖНО: текст в кавычках здесь должен совпадать с кнопкой выше буква в букву.
-
-@bot.message_handler(func=lambda message: message.text == "🛍 Товары")
-def goods(message):
+@bot.message_handler(commands=['help'])
+def help_cmd(message):
     bot.reply_to(
         message,
-        "Вот наш каталог товаров:\n— пока тут пусто, но скоро появится ассортимент!"
+        "Мои команды:\n"
+        "/start — открыть меню\n"
+        "/help — список команд\n"
+        "/premium — про премиум-подписку\n"
+        "/buypremium — оформить премиум\n"
+        "/status — твоя подписка"
     )
 
-@bot.message_handler(func=lambda message: message.text == "🛒 Купить")
-def buy(message):
+@bot.message_handler(commands=['premium'])
+def premium_cmd(message):
+    if message.from_user.id in premium_users:
+        bot.reply_to(message, "У тебя уже активен премиум! ⭐ Все команды доступны без ограничений.")
+    else:
+        bot.reply_to(
+            message,
+            "⭐ Премиум-подписка даёт:\n"
+            "— доступ ко всем командам без ограничений\n"
+            "— приоритетную обработку запросов\n\n"
+            "Оформить: /buypremium"
+        )
+
+@bot.message_handler(commands=['buypremium'])
+def buypremium_cmd(message):
+    pending_payment.add(message.from_user.id)
     bot.reply_to(
         message,
-        "Чтобы оформить покупку, напиши, что именно нужно — и я подскажу детали."
+        "Оформление премиума:\n"
+        "— цена: 199 ₽/мес\n"
+        "— оплата: переведи сумму и пришли сюда номер транзакции\n\n"
+        "Напиши «оплачено», когда переведёшь деньги."
     )
 
-@bot.message_handler(func=lambda message: message.text == "ℹ️ О нас")
-def about(message):
+@bot.message_handler(commands=['status'])
+def status_cmd(message):
+    if message.from_user.id in premium_users:
+        bot.reply_to(message, "Твой статус: ⭐ Премиум активен.")
+    else:
+        bot.reply_to(message, "Твой статус: обычный пользователь. Премиум: /premium")
+
+# Твои кнопки из этого чата — ровно те же тексты, что были раньше
+@bot.message_handler(func=lambda m: m.text == "🤖 Премиум")
+def premium_btn(message):
+    premium_cmd(message)
+
+@bot.message_handler(func=lambda m: m.text == "❓ Помощь")
+def help_btn(message):
     bot.reply_to(
         message,
-        "Zodyx — твой бот-помощник. Здесь всё просто: выбирай раздел и спрашивай."
+        "Я умею отвечать на вопросы, помогать с кодом и подсказывать идеи.\nНапиши, что нужно — помогу!"
     )
 
-@bot.message_handler(func=lambda message: message.text == "🎧 Поддержка")
-def support(message):
-    bot.reply_to(
-        message,
-        "Напиши свой вопрос — и я отвечу. Если проблема серьёзная, опиши её подробнее."
-    )
+@bot.message_handler(func=lambda m: m.text and m.text.lower() == "оплачено")
+def paid(message):
+    if message.from_user.id in pending_payment:
+        pending_payment.discard(message.from_user.id)
+        premium_users.add(message.from_user.id)
+        bot.reply_to(message, "Спасибо! Премиум активирован ⭐ Проверить статус: /status")
+    else:
+        bot.reply_to(message, "Сначала оформи подписку: /buypremium")
 
 print("Zodyx на связи! 🗂")
 bot.polling(none_stop=True)
