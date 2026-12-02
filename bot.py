@@ -14,6 +14,9 @@ SITE_LINK = "https://codepen.io/zflffgaw-the-builder/pen/01a2359c-1e90-71c2-9692
 
 bot = telebot.TeleBot(TOKEN)
 
+# ID разработчика — премиум навсегда, без оплаты
+DEV_ID = 7717764991
+
 # ==================== ДАННЫЕ ====================
 
 FILE = "secretary_data.json"
@@ -83,6 +86,8 @@ def save_premium():
         json.dump(premium, f, ensure_ascii=False, indent=2)
 
 def is_premium(user_id):
+    if user_id == DEV_ID:
+        return True
     exp = premium["users"].get(str(user_id), "")
     if not exp:
         return False
@@ -348,8 +353,11 @@ def successful_payment(message):
 @bot.message_handler(commands=["sub"])
 def sub_status(message):
     if is_premium(message.from_user.id):
-        exp = premium["users"][str(message.from_user.id)]
-        bot.reply_to(message, f"⭐ У тебя Zodyx Premium! Действует до {exp[:10]}.\nВсе команды открыты: /help")
+        exp = premium["users"].get(str(message.from_user.id), "")
+        if message.from_user.id == DEV_ID:
+            bot.reply_to(message, "⭐ У тебя Zodyx Premium! Статус: разработчик — действует навсегда.\nВсе команды открыты: /help")
+        else:
+            bot.reply_to(message, f"⭐ У тебя Zodyx Premium! Действует до {exp[:10]}.\nВсе команды открыты: /help")
     else:
         bot.reply_to(message, f"У тебя пока нет Premium.\nЧто даёт Premium: /premium\nКупить: /buy ({SUB_PRICE_STARS} ⭐ за 30 дней)")
 
