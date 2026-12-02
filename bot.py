@@ -118,6 +118,28 @@ def save_orders():
     with open(ORDERS_FILE, "w", encoding="utf-8") as f:
         json.dump(orders, f, ensure_ascii=False, indent=2)
 
+# Баны (только разработчик)
+BANS_FILE = "bans_data.json"
+if os.path.exists(BANS_FILE):
+    with open(BANS_FILE, "r", encoding="utf-8") as f:
+        bans = json.load(f)
+else:
+    bans = {"list": {}}  # {user_id: {"name": ..., "date": ...}}
+
+def save_bans():
+    with open(BANS_FILE, "w", encoding="utf-8") as f:
+        json.dump(bans, f, ensure_ascii=False, indent=2)
+
+def is_banned(user_id):
+    return str(user_id) in bans["list"]
+
+def resolve_target_id(text):
+    """Достаёт ID из аргумента команды: '123456789' или 'id123456789'."""
+    try:
+        return int(text.strip().lstrip("id").strip())
+    except ValueError:
+        return None
+
 # Ожидание заказа: сначала описание, потом контакт
 awaiting_order = set()      # ждём описание заказа
 awaiting_contact = {}       # chat_id -> описание (ждём контакт)
@@ -295,17 +317,29 @@ def premium_info(message):
 def bot_users(message):
     if message.from_user.id != DEV_ID:
         return
+
     total = len(users_data["users"])
-    payed = sum(1 for uid in users_data["users"] if is_premium(int(uid)) and int(uid) != DEV_ID)
-    text = "📊 Статистика бота (видна только тебе):\n\n"
-    text += f"👥 Всего пользователей: {total}\n"
-    text += f"⭐ С Premium (кроме тебя): {payed}\n"
-    text += f"💼 Всего заказов: {len(orders['list'])}\n\n"
-    if users_data["users"]:
-        text += "Последние 10 пользователей:\n"
-        recent = list(users_data["users"].items())[-10:]
-        for uid, info in recent:
+    payed = sum(
+        1 for uid in users_data["users"]
+        if int(uid) != DEV_ID and is_premium(int(uid))
+    )
+    orders_count = len(orders["list"])
+
+    text = (
+        "📊 Статистика бота (только для разработчика):\n\n"
+        f"👥 Всего пользователей: {total}\n"
+        f"⭐ Людей с Premium (без тебя): {payed}\n"
+        f"💼 Всего заказов: {orders_count}\n\n"
+        "Последние 10 пользователей:\n"
+    )
+
+    recent_items = list(users_data["users"].items())[-10:]
+    if recent_items:
+        for uid, info in recent_items:
             text += f"• {info['name']} (id {uid}) — с {info['first_seen']}\n"
+    else:
+        text += "Пока нет пользователей."
+
     bot.reply_to(message, text)
 
 @bot.message_handler(commands=["orders"])
@@ -741,6 +775,113 @@ def unmute_command(message):
         save_mutes()
         bot.reply_to(message, f"🔊 {target.first_name} размучен.")
 
+# ==================== БАН (только разработчик) ====================
+
+@bot.message_handler(commands=["ban"])
+def ban_command(message):
+    if message.from_user.id != DEV_ID:
+        return
+
+    target_id = None
+    target_name = ""
+
+    # Вариант 1: ответом на сообщение (в группе или личке)
+    if message.reply_to_message and message.reply_to_message.from_user:
+        t = message.reply_to_message.from_user
+        if t.is_bot:
+            bot.reply_to(message, "Ботов банить не нужно 🙂")
+            return
+        if t.id == DEV_ID:
+            bot.reply_to(message, "Себя банить нельзя 🙂")
+            return
+        target_id = t.id
+        target_name = t.first_name
+    else:
+        # Вариант 2: по ID — /ban 123456789
+        arg = message.text.replace("/ban", "", 1).strip()
+        target_id = resolve_target_id(arg)
+        if target_id is None:
+            bot.reply_to(message, (
+                "Как банить:\n"
+                "• Ответь /ban на сообщение нарушителя (в группе или личке)\n"
+                "• Или напиши: /ban 123456789 (ID возьми из /users)\n\n"
+                "Забаненный перестаёт существовать для бота: сообщения игнорируются, в группах удаляются."
+            ))
+            return
+        if target_id == DEV_ID:
+            bot.reply_to(message, "Себя банить нельзя 🙂")
+            return
+        target_name = users_data["users"].get(str(target_id), {}).get("name", "неизвестно")
+
+    uid = str(target_id)
+    if uid in bans["list"]:
+        bot.reply_to(message, f"{target_name} (id {uid}) уже забанен.")
+        return
+    bans["list"][uid] = {
+        "name": target_name,
+        "date": datetime.now().strftime("%d.%m.%Y %H:%M")
+    }
+    save_bans()
+    # В группах заодно выгоняем нарушителя
+    kicked = False
+    if message.chat.type in ("group", "supergroup"):
+        try:
+            bot.kick_chat_member(message.chat.id, target_id)
+            kicked = True
+        except Exception:
+            pass
+    text = f"⛔ {target_name} (id {uid}) забанен НАВСЕГДА."
+    if kicked:
+        text += "\nВыгнал его из группы."
+    text += "\nРазбанить: /unban " + uid
+    bot.reply_to(message, text)
+
+@bot.message_handler(commands=["unban"])
+def unban_command(message):
+    if message.from_user.id != DEV_ID:
+        return
+
+    target_id = None
+    target_name = ""
+
+    if message.reply_to_message and message.reply_to_message.from_user:
+        t = message.reply_to_message.from_user
+        target_id = t.id
+        target_name = t.first_name
+    else:
+        arg = message.text.replace("/unban", "", 1).strip()
+        target_id = resolve_target_id(arg)
+        if target_id is None:
+            bot.reply_to(message, "Как разбанить:\n• Ответь /unban на сообщение человека\n• Или напиши: /unban 123456789\n\nСписок забаненных: /bans")
+            return
+        target_name = users_data["users"].get(str(target_id), {}).get("name", bans["list"].get(str(target_id), {}).get("name", "неизвестно"))
+
+    uid = str(target_id)
+    if uid not in bans["list"]:
+        bot.reply_to(message, f"{target_name} (id {uid}) и не был забанен.")
+        return
+    del bans["list"][uid]
+    save_bans()
+    # В группах можно снять и ограничение на вход
+    if message.chat.type in ("group", "supergroup"):
+        try:
+            bot.unban_chat_member(message.chat.id, target_id)
+        except Exception:
+            pass
+    bot.reply_to(message, f"🔊 {target_name} (id {uid}) разбанен. Снова может писать боту.")
+
+@bot.message_handler(commands=["bans"])
+def bans_list(message):
+    if message.from_user.id != DEV_ID:
+        return
+    if not bans["list"]:
+        bot.reply_to(message, "Забаненных нет. Всё чисто 🙂")
+        return
+    text = f"⛔ Забаненные (всего: {len(bans['list'])}):\n\n"
+    for uid, info in bans["list"].items():
+        text += f"• {info['name']} (id {uid}) — забанен {info['date']}\n  Разбанить: /unban {uid}\n"
+    bot.reply_to(message, text)
+
 # ==================== АВТОМАТИЗАЦИЯ: РАСПИСАНИЕ ====================
 
 @bot.message_handler(commands=["sched"])
@@ -935,6 +1076,20 @@ def group_auto_reaction(message):
         return
 
 # ==================== ЛОВУШКИ (должны стоять ПОСЛЕДНИМИ!) ====================
+
+# Забаненные: бот делает вид, что их не существует (личка — игнор)
+@bot.message_handler(func=lambda m: m.chat.type == "private" and is_banned(m.from_user.id))
+def ignore_banned_private(message):
+    pass
+
+# Забаненные: в группах удаляем их сообщения
+@bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and is_banned(m.from_user.id))
+def delete_banned_messages(message):
+    try:
+        bot.delete_message(message.chat.id, message.message_id)
+    except Exception:
+        pass
+
 
 # Автоответ «занят» — всем, кто пишет боту, пока включён режим
 @bot.message_handler(func=lambda m: busy["on"])
