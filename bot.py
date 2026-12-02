@@ -7,7 +7,7 @@ import random
 from datetime import datetime, timedelta
 from telebot.types import LabeledPrice, ReplyKeyboardMarkup
 
-
+import os
 TOKEN = os.environ.get("BOT_TOKEN")
 
 # Ссылка на твой сайт для заказов
