@@ -12,10 +12,12 @@ bot = telebot.TeleBot(TOKEN)
 @bot.message_handler(commands=['start'])
 def send_welcome(message):
     markup = types.ReplyKeyboardMarkup(resize_keyboard=True)
-    # <-- СЮДА напиши названия своих старых кнопок
+    # <-- СЮДА названия своих 4 кнопок (можно менять текст)
     btn1 = types.KeyboardButton("🛍 Товары")
-    btn2 = types.KeyboardButton("🎧 Поддержка")
-    markup.add(btn1, btn2)
+    btn2 = types.KeyboardButton("🛒 Купить")
+    btn3 = types.KeyboardButton("ℹ️ О нас")
+    btn4 = types.KeyboardButton("🎧 Поддержка")
+    markup.add(btn1, btn2, btn3, btn4)
 
     bot.reply_to(
         message,
@@ -23,11 +25,28 @@ def send_welcome(message):
         reply_markup=markup
     )
 
+# Дальше — реакция на каждую кнопку.
+# ВАЖНО: текст в кавычках здесь должен совпадать с кнопкой выше буква в букву.
+
 @bot.message_handler(func=lambda message: message.text == "🛍 Товары")
-def catalog(message):
+def goods(message):
     bot.reply_to(
         message,
         "Вот наш каталог товаров:\n— пока тут пусто, но скоро появится ассортимент!"
+    )
+
+@bot.message_handler(func=lambda message: message.text == "🛒 Купить")
+def buy(message):
+    bot.reply_to(
+        message,
+        "Чтобы оформить покупку, напиши, что именно нужно — и я подскажу детали."
+    )
+
+@bot.message_handler(func=lambda message: message.text == "ℹ️ О нас")
+def about(message):
+    bot.reply_to(
+        message,
+        "Zodyx — твой бот-помощник. Здесь всё просто: выбирай раздел и спрашивай."
     )
 
 @bot.message_handler(func=lambda message: message.text == "🎧 Поддержка")
