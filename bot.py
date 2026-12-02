@@ -5,7 +5,7 @@ import threading
 import time
 import random
 from datetime import datetime, timedelta
-from telebot.types import LabeledPrice, ReplyKeyboardMarkup
+from telebot.types import LabeledPrice, ReplyKeyboardMarkup, InlineKeyboardMarkup, InlineKeyboardButton
 
 TOKEN = os.environ.get("BOT_TOKEN")
 
@@ -143,8 +143,11 @@ def resolve_target_id(text):
 # Ожидание заказа: сначала описание, потом контакт
 awaiting_order = set()      # ждём описание заказа
 awaiting_contact = {}       # chat_id -> описание (ждём контакт)
-awaiting_prepay = {}        # chat_id -> индекс заказа, ждём решение по предоплате
+awaiting_prepay = {}        # chat_id -> индекс заказа (звёзды)
 ORDER_PREPAY_STARS = 200    # предоплата за заказ в звёздах
+ORDER_PREPAY_RUB = 400      # предоплата за заказ в рублях
+SBP_PHONE = "+7 999 002 2856"  # твой номер для СБП
+SBP_BANK = "Сбербанк"          # твой банк
 
 def is_premium(user_id):
     if user_id == DEV_ID:
@@ -351,11 +354,18 @@ def bot_orders(message):
         bot.reply_to(message, "Заказов пока нет. Как появятся — увидишь их здесь.")
         return
     text = f"💼 Заказы (всего: {len(orders['list'])}):\n\n"
-    for o in orders["list"][-10:]:
-        pay_mark = " 💰 ОПЛАЧЕН" if o.get("paid") else ""
-        text += f"• {o['date']} — {o['name']}{pay_mark}:\n{o['text']}\n📞 Контакт: {o.get('contact', 'не указан')}\n"
+    total = len(orders["list"])
+    for i in range(max(0, total - 10), total):
+        o = orders["list"][i]
+        num = i + 1
+        pay_mark = ""
         if o.get("paid"):
-            text += f"💰 Предоплата: {o.get('paid_amount', ORDER_PREPAY_STARS)} ⭐ ({o.get('paid_date', '')})\n"
+            pay_mark = f" 💰 ОПЛАЧЕН ({o.get('paid_method', '')})"
+        text += f"№{num} {o['date']} — {o['name']}{pay_mark}:\n{o['text']}\n📞 Контакт: {o.get('contact', 'не указан')}\n"
+        if o.get("paid"):
+            text += f"💰 Предоплата: {o.get('paid_amount', '')} ({o.get('paid_date', '')})\n"
+        if o.get("sbp_claim") and not o.get("paid"):
+            text += f"❗ Клиент заявил оплату по СБП — проверь перевод и подтверди: /payok {num}\n"
         text += "\n"
     bot.reply_to(message, text)
 
@@ -406,19 +416,18 @@ def order_contact(message):
     })
     save_orders()
     bot.reply_to(message, "📨 Заявка отправлена разработчику! Он ответит, как увидит.\nПока можешь глянуть примеры работ: /portfolio")
-    # Предоплата через Telegram Stars (по желанию клиента)
     order_idx = len(orders["list"]) - 1
-    awaiting_prepay[message.chat.id] = order_idx
+    # Предоплата: два способа — звёзды (авто) и СБП в рублях
     bot.send_message(message.chat.id, (
-        f"💰 Хочешь сразу внести предоплату за заказ — {ORDER_PREPAY_STARS} ⭐?\n"
-        "Оплатишь — я увижу пометку «оплачено» и возьмусь за заказ в первую очередь.\n"
-        "Не хочешь сейчас — просто не нажимай кнопку: заявка всё равно принята."
+        f"💰 Хочешь внести предоплату прямо сейчас — {ORDER_PREPAY_RUB} ₽ или {ORDER_PREPAY_STARS} ⭐?\n"
+        "Оплатишь — возьмусь за заказ в первую очередь.\n"
+        "Не хочешь сейчас — просто не плати: заявка уже принята."
     ))
     try:
         bot.send_invoice(
             message.chat.id,
             title="Предоплата за заказ",
-            description="Предоплата за заказ сайта — начало работы в приоритете",
+            description=f"Предоплата за заказ сайта — начало работы в приоритете",
             invoice_payload=f"order_prepay_{order_idx}",
             provider_token="",   # для Stars токен провайдера не нужен
             currency="XTR",      # XTR = Telegram Stars
@@ -426,9 +435,19 @@ def order_contact(message):
         )
     except Exception:
         pass
+    bot.send_message(message.chat.id, (
+        f"💳 Оплата в рублях — перевод по СБП:\n\n"
+        f"Сумма: {ORDER_PREPAY_RUB} ₽\n"
+        f"Банк: {SBP_BANK}\n"
+        f"Номер: {SBP_PHONE}\n\n"
+        "Переведи деньги в приложении банка и нажми кнопку ниже — я проверю и подтвержу."
+    ))
+    kb = InlineKeyboardMarkup()
+    kb.add(InlineKeyboardButton("💳 Я оплатил (СБП)", callback_data=f"sbp_paid_{order_idx}"))
+    bot.send_message(message.chat.id, "После перевода нажми кнопку 👇", reply_markup=kb)
     try:
         sent = bot.send_message(DEV_ID, (
-            f"🔔 НОВЫЙ ЗАКАЗ!\n\n"
+            f"🔔 НОВЫЙ ЗАКАЗ №{order_idx + 1}!\n\n"
             f"👤 От: {message.from_user.first_name} (id {message.from_user.id})\n"
             f"📞 Контакт: {contact}\n"
             f"🕐 Когда: {datetime.now().strftime('%d.%m.%Y %H:%M')}\n\n"
@@ -600,20 +619,19 @@ def successful_payment(message):
             idx = int(payload.split("_", 2)[2])
             o = orders["list"][idx]
             o["paid"] = True
-            o["paid_amount"] = message.successful_payment.total_amount
+            o["paid_method"] = "звёзды"
+            o["paid_amount"] = f"{message.successful_payment.total_amount} ⭐"
             o["paid_date"] = datetime.now().strftime("%d.%m.%Y %H:%M")
             save_orders()
         except Exception:
             o = None
-        awaiting_prepay.pop(message.chat.id, None)
         bot.reply_to(message, "💰 Предоплата получена! Заказ помечен как оплаченный — берусь за него в первую очередь.")
         try:
             bot.send_message(DEV_ID, (
-                "💰 ПРЕДОПЛАТА ПО ЗАКАЗУ!\n\n"
+                "💰 ПРЕДОПЛАТА ПО ЗАКАЗУ (звёзды)!\n\n"
                 f"👤 От: {message.from_user.first_name} (id {message.from_user.id})\n"
                 f"💵 Сумма: {message.successful_payment.total_amount} ⭐\n"
-                f"🕐 Когда: {datetime.now().strftime('%d.%m.%Y %H:%M')}\n\n"
-                f"📝 Заказ:\n{o['text'] if o else '—'}"
+                f"🕐 Когда: {datetime.now().strftime('%d.%m.%Y %H:%M')}"
             ))
         except Exception:
             pass
@@ -627,6 +645,128 @@ def successful_payment(message):
         f"Действует до: {exp_str[:10]}\n\n"
         "Теперь тебе доступны ВСЕ команды — жми кнопки меню или /help!"
     ))
+
+# ===== СБП: клиент нажал «Я оплатил» =====
+
+@bot.callback_query_handler(func=lambda c: c.data and c.data.startswith("sbp_paid_"))
+def sbp_paid_cb(call):
+    try:
+        idx = int(call.data.split("_")[2])
+        o = orders["list"][idx]
+    except (ValueError, IndexError):
+        bot.answer_callback_query(call.id)
+        return
+    o["sbp_claim"] = True
+    save_orders()
+    bot.answer_callback_query(call.id, "Отметил! Ждём проверки 🙂")
+    try:
+        bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id)
+    except Exception:
+        pass
+    bot.send_message(call.message.chat.id, "❗ Заявку на оплату принял! Разработчик проверит перевод и подтвердит предоплату — я напишу.")
+    try:
+        bot.send_message(DEV_ID, (
+            "❗ КЛИЕНТ ЗАЯВИЛ ОПЛАТУ ПО СБП!\n\n"
+            f"👤 {o['name']} (id {o['user_id']})\n"
+            f"💼 Заказ №{idx + 1}: {o['text'][:200]}\n"
+            f"💵 Сумма к проверке: {ORDER_PREPAY_RUB} ₽\n\n"
+            f"Проверь перевод на {SBP_PHONE} ({SBP_BANK}).\n"
+            f"Подтвердить: /payok {idx + 1}\n"
+            f"Отклонить: /payno {idx + 1}"
+        ))
+    except Exception:
+        pass
+
+@bot.message_handler(commands=["payok"])
+def payok_cmd(message):
+    if message.from_user.id != DEV_ID:
+        return
+    arg = message.text.replace("/payok", "").strip()
+    try:
+        num = int(arg) - 1
+        o = orders["list"][num]
+    except (ValueError, IndexError):
+        bot.reply_to(message, "Напиши номер заказа: /payok 1 (номера — в /orders)")
+        return
+    o["paid"] = True
+    o["paid_method"] = "СБП"
+    o["paid_amount"] = f"{ORDER_PREPAY_RUB} ₽"
+    o["paid_date"] = datetime.now().strftime("%d.%m.%Y %H:%M")
+    save_orders()
+    bot.reply_to(message, f"✅ Заказ №{num + 1} помечен как оплаченный (СБП).")
+    try:
+        bot.send_message(o["user_id"], (
+            "💰 Предоплата подтверждена! Спасибо 🙏\n"
+            "Заказ принят в работу в первую очередь — разработчик напишет, как возьмётся."
+        ))
+    except Exception:
+        pass
+
+@bot.message_handler(commands=["payno"])
+def payno_cmd(message):
+    if message.from_user.id != DEV_ID:
+        return
+    arg = message.text.replace("/payno", "").strip()
+    try:
+        num = int(arg) - 1
+        o = orders["list"][num]
+    except (ValueError, IndexError):
+        bot.reply_to(message, "Напиши номер заказа: /payno 1 (номера — в /orders)")
+        return
+    o["sbp_claim"] = False
+    save_orders()
+    bot.reply_to(message, f"Отметку снял. Заказ №{num + 1} остаётся неоплаченным.")
+    try:
+        bot.send_message(o["user_id"], (
+            f"Хм, предоплату по заказу пока не нашёл 🤔\n\n"
+            f"Если ты переводил — проверь сумму ({ORDER_PREPAY_RUB} ₽) и номер ({SBP_PHONE}, {SBP_BANK}), "
+            "потом снова нажми «Я оплатил». Если передумал платить — всё нормально, заявка работает без предоплаты."
+        ))
+    except Exception:
+        pass
+
+# ===== /pay — клиент снова смотрит способы оплаты по своему заказу =====
+
+@bot.message_handler(commands=["pay"])
+def pay_info_cmd(message):
+    mine = [i for i, o in enumerate(orders["list"]) if o["user_id"] == message.from_user.id and not o.get("paid")]
+    if not mine:
+        bot.reply_to(message, "У тебя нет неоплаченных заказов 🙂")
+        return
+    idx = mine[-1]
+    bot.reply_to(message, (
+        f"💳 Способы оплаты заказа:\n\n"
+        f"1️⃣ Звёзды: /buy — счёт на {ORDER_PREPAY_STARS} ⭐ (оплатится автоматически)\n\n"
+        f"2️⃣ СБП в рублях:\n"
+        f"Сумма: {ORDER_PREPAY_RUB} ₽\n"
+        f"Банк: {SBP_BANK}\n"
+        f"Номер: {SBP_PHONE}\n"
+        "Переведи и напиши /paid — отправлю заявку на проверку."
+    ))
+
+@bot.message_handler(commands=["paid"])
+def paid_sbp_cmd(message):
+    mine = [i for i, o in enumerate(orders["list"]) if o["user_id"] == message.from_user.id and not o.get("paid")]
+    if not mine:
+        bot.reply_to(message, "У тебя нет неоплаченных заказов 🙂")
+        return
+    idx = mine[-1]
+    o = orders["list"][idx]
+    o["sbp_claim"] = True
+    save_orders()
+    bot.reply_to(message, "❗ Заявку на оплату принял! Разработчик проверит перевод и подтвердит — я напишу.")
+    try:
+        bot.send_message(DEV_ID, (
+            "❗ КЛИЕНТ ЗАЯВИЛ ОПЛАТУ ПО СБП!\n\n"
+            f"👤 {o['name']} (id {o['user_id']})\n"
+            f"💼 Заказ №{idx + 1}: {o['text'][:200]}\n"
+            f"💵 Сумма к проверке: {ORDER_PREPAY_RUB} ₽\n\n"
+            f"Проверь перевод на {SBP_PHONE} ({SBP_BANK}).\n"
+            f"Подтвердить: /payok {idx + 1}\n"
+            f"Отклонить: /payno {idx + 1}"
+        ))
+    except Exception:
+        pass
 
 @bot.message_handler(commands=["sub"])
 def sub_status(message):
