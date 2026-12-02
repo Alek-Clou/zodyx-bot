@@ -9,12 +9,10 @@ from telebot.types import LabeledPrice, ReplyKeyboardMarkup
 
 TOKEN = os.environ.get("BOT_TOKEN")
 
-# Ссылка на твой сайт для заказов
 SITE_LINK = "https://codepen.io/zflffgaw-the-builder/pen/01a2359c-1e90-71c2-9692-42555ecc09ed/debug/"
 
 bot = telebot.TeleBot(TOKEN)
 
-# ID разработчика — премиум навсегда, без оплаты
 DEV_ID = 7717764991
 
 # ==================== ДАННЫЕ ====================
@@ -85,7 +83,6 @@ def save_premium():
     with open(SUB_FILE, "w", encoding="utf-8") as f:
         json.dump(premium, f, ensure_ascii=False, indent=2)
 
-# Учёт пользователей бота
 USERS_FILE = "users_data.json"
 if os.path.exists(USERS_FILE):
     with open(USERS_FILE, "r", encoding="utf-8") as f:
@@ -106,7 +103,6 @@ def register_user(user):
         }
         save_users()
 
-# Заказы
 ORDERS_FILE = "orders_data.json"
 if os.path.exists(ORDERS_FILE):
     with open(ORDERS_FILE, "r", encoding="utf-8") as f:
@@ -118,9 +114,8 @@ def save_orders():
     with open(ORDERS_FILE, "w", encoding="utf-8") as f:
         json.dump(orders, f, ensure_ascii=False, indent=2)
 
-# Ожидание заказа: сначала описание, потом контакт
-awaiting_order = set()      # ждём описание заказа
-awaiting_contact = {}       # chat_id -> описание (ждём контакт)
+awaiting_order = set()
+awaiting_contact = {}
 
 def is_premium(user_id):
     if user_id == DEV_ID:
@@ -128,14 +123,16 @@ def is_premium(user_id):
     exp = premium["users"].get(str(user_id), "")
     if not exp:
         return False
-    return datetime.strptime(exp, "%Y-%m-%d %H:%M") >= datetime.now()
+    try:
+        exp_dt = datetime.strptime(exp, "%Y-%m-%d %H:%M")
+        return exp_dt >= datetime.now()
+    except ValueError:
+        return False
 
-SUB_PRICE_STARS = 100  # цена подписки в звёздах
+SUB_PRICE_STARS = 100
 
-# Команды, доступные ВСЕМ
 FREE_COMMANDS = {"start", "help", "buy", "sub", "site", "premium", "menu", "portfolio", "learn"}
 
-# Замок: пускает команду только для Premium
 def premium_only(func):
     def wrapper(message):
         register_user(message.from_user)
@@ -153,9 +150,6 @@ def is_group_admin(chat_id, user_id):
         return member.status in ("administrator", "creator")
     except Exception:
         return False
-
-def is_muted(chat_id, user_id):
-    return str(chat_id) in mutes and user_id in mutes[str(chat_id)]
 
 # ==================== КНОПОЧНОЕ МЕНЮ ====================
 
@@ -266,8 +260,6 @@ def help_cmd(message):
 def menu_cmd(message):
     bot.send_message(message.chat.id, "Главное меню 👇", reply_markup=main_menu_kb())
 
-# ==================== ПОРТФОЛИО И УРОК (бесплатно) ====================
-
 @bot.message_handler(commands=["portfolio"])
 def portfolio_cmd(message):
     bot.reply_to(message, PORTFOLIO_TEXT)
@@ -276,36 +268,43 @@ def portfolio_cmd(message):
 def learn_cmd(message):
     bot.reply_to(message, LEARN_TEXT)
 
-# ==================== ССЫЛКА НА САЙТ (бесплатно) ====================
-
 @bot.message_handler(commands=["site"])
 @premium_only
 def send_site(message):
     bot.reply_to(message, f"💼 Мой сайт для заказов:\n{SITE_LINK}\n\nТам можно посмотреть примеры работ и оставить заявку — делаю сайты и презентации 🙂")
 
-# ==================== ПОДРОБНО О PREMIUM (бесплатно) ====================
-
 @bot.message_handler(commands=["premium"])
 def premium_info(message):
     bot.reply_to(message, PREMIUM_TEXT.replace("{price}", f"{SUB_PRICE_STARS} ⭐"))
 
-# ==================== СТАТИСТИКА (видна только разработчику) ====================
-
+# Обновлённая статистика: показывает и числа, и имена пользователей
 @bot.message_handler(commands=["users"])
 def bot_users(message):
     if message.from_user.id != DEV_ID:
         return
+
     total = len(users_data["users"])
-    payed = sum(1 for uid in users_data["users"] if is_premium(int(uid)) and int(uid) != DEV_ID)
-    text = "📊 Статистика бота (видна только тебе):\n\n"
-    text += f"👥 Всего пользователей: {total}\n"
-    text += f"⭐ С Premium (кроме тебя): {payed}\n"
-    text += f"💼 Всего заказов: {len(orders['list'])}\n\n"
-    if users_data["users"]:
-        text += "Последние 10 пользователей:\n"
-        recent = list(users_data["users"].items())[-10:]
-        for uid, info in recent:
+    payed = sum(
+        1 for uid in users_data["users"]
+        if int(uid) != DEV_ID and is_premium(int(uid))
+    )
+    orders_count = len(orders["list"])
+
+    text = (
+        "📊 Статистика бота (только для разработчика):\n\n"
+        f"👥 Всего пользователей: {total}\n"
+        f"⭐ Людей с Premium (без тебя): {payed}\n"
+        f"💼 Всего заказов: {orders_count}\n\n"
+        "Последние 10 пользователей:\n"
+    )
+
+    recent_items = list(users_data["users"].items())[-10:]
+    if recent_items:
+        for uid, info in recent_items:
             text += f"• {info['name']} (id {uid}) — с {info['first_seen']}\n"
+    else:
+        text += "Пока нет пользователей."
+
     bot.reply_to(message, text)
 
 @bot.message_handler(commands=["orders"])
@@ -320,730 +319,11 @@ def bot_orders(message):
         text += f"• {o['date']} — {o['name']}:\n{o['text']}\n📞 Контакт: {o.get('contact', 'не указан')}\n\n"
     bot.reply_to(message, text)
 
-# ==================== ЗАКАЗ САЙТА (бесплатно) ====================
+# ==================== ЗАКАЗ САЙТА ====================
 
 @bot.message_handler(func=lambda m: m.chat.type == "private" and m.text == "💼 Заказать сайт")
 def order_button(message):
     register_user(message.from_user)
     awaiting_order.add(message.chat.id)
     bot.reply_to(message, (
-        "Отлично! Опиши заказ одним сообщением:\n\n"
-        "1. Тема сайта (портфолио, лендинг, магазин...)\n"
-        "2. Срок (когда нужен)\n"
-        "3. Бюджет (если есть)\n\n"
-        "Напиши одним сообщением 🙂\n"
-        "Отменить: напиши «отмена»"
-    ))
-
-@bot.message_handler(func=lambda m: m.chat.type == "private" and m.chat.id in awaiting_order and m.text and not m.text.startswith("/"))
-def order_receive(message):
-    awaiting_order.discard(message.chat.id)
-    if message.text.lower().strip() == "отмена":
-        bot.reply_to(message, "Ладно, отменил 🙂 Если передумаешь — снова жми «💼 Заказать сайт».")
-        return
-    awaiting_contact[message.chat.id] = message.text
-    bot.reply_to(message, (
-        "Принял! Теперь напиши, как с тобой связаться:\n"
-        "• @юзернейм в Telegram\n"
-        "• или номер телефона\n"
-        "• или напиши «ответь боту» — разработчик напишет тебе через меня\n\n"
-        "Отменить: «отмена»"
-    ))
-
-@bot.message_handler(func=lambda m: m.chat.type == "private" and m.chat.id in awaiting_contact and m.text and not m.text.startswith("/"))
-def order_contact(message):
-    contact = message.text.strip()
-    order_text = awaiting_contact.pop(message.chat.id)
-    if contact.lower() == "отмена":
-        bot.reply_to(message, "Заявку отменил 🙂 Если передумаешь — снова жми «💼 Заказать сайт».")
-        return
-    orders["list"].append({
-        "user_id": message.from_user.id,
-        "name": message.from_user.first_name,
-        "text": order_text,
-        "contact": contact,
-        "date": datetime.now().strftime("%d.%m.%Y %H:%M"),
-        "dev_msg_id": 0
-    })
-    save_orders()
-    bot.reply_to(message, "📨 Заявка отправлена разработчику! Он ответит, как увидит.\nПока можешь глянуть примеры работ: /portfolio")
-    try:
-        sent = bot.send_message(DEV_ID, (
-            f"🔔 НОВЫЙ ЗАКАЗ!\n\n"
-            f"👤 От: {message.from_user.first_name} (id {message.from_user.id})\n"
-            f"📞 Контакт: {contact}\n"
-            f"🕐 Когда: {datetime.now().strftime('%d.%m.%Y %H:%M')}\n\n"
-            f"{order_text}\n\n"
-            f"💬 Ответить клиенту: ответь (reply) на это сообщение — я перешлю ему твоё сообщение."
-        ))
-        orders["list"][-1]["dev_msg_id"] = sent.message_id
-        save_orders()
-        dev_replies[sent.message_id] = message.from_user.id
-    except Exception:
-        pass
-
-# ===== Мост: разработчик отвечает клиенту через reply на уведомление =====
-# (стоит ВЫШЕ болталки, чтобы болталка не перехватила ответы)
-
-dev_replies = {o.get("dev_msg_id", 0): o.get("user_id") for o in orders["list"] if o.get("dev_msg_id")}
-
-@bot.message_handler(func=lambda m: m.from_user.id == DEV_ID and m.chat.type == "private" and m.reply_to_message is not None and not (m.text or "").startswith("/"))
-def dev_reply_to_client(message):
-    client_id = dev_replies.get(message.reply_to_message.message_id)
-    if not client_id:
-        return
-    try:
-        bot.send_message(client_id, f"💬 Ответ разработчика:\n\n{message.text}")
-        bot.reply_to(message, "✅ Отправлено клиенту!")
-    except Exception:
-        bot.reply_to(message, "Не получилось отправить — возможно, клиент заблокировал бота.")
-
-# ==================== ДЕЛА ====================
-
-def tasks_text():
-    if not data["tasks"]:
-        return "Список дел пуст! 🎉 Можешь отдыхать."
-    text = "📌 Твои дела:\n"
-    for i, task in enumerate(data["tasks"], 1):
-        status = "✅" if task["done"] else "⬜️"
-        text += f"{i}. {status} {task['text']}\n"
-    return text
-
-@bot.message_handler(commands=["todo"])
-@premium_only
-def show_todo(message):
-    bot.reply_to(message, tasks_text())
-
-@bot.message_handler(commands=["add"])
-@premium_only
-def add_task(message):
-    task_text = message.text.replace("/add", "").strip()
-    if not task_text:
-        bot.reply_to(message, "Напиши так: /add купить хлеб")
-        return
-    data["tasks"].append({
-        "text": task_text,
-        "done": False,
-        "created": datetime.now().strftime("%Y-%m-%d"),
-        "done_at": ""
-    })
-    save()
-    bot.reply_to(message, f"Добавил: «{task_text}» 📌\nТеперь у тебя {len(data['tasks'])} дел(а).")
-
-@bot.message_handler(commands=["done"])
-@premium_only
-def done_task(message):
-    try:
-        num = int(message.text.replace("/done", "").strip()) - 1
-        data["tasks"][num]["done"] = True
-        data["tasks"][num]["done_at"] = datetime.now().strftime("%Y-%m-%d")
-        save()
-        bot.reply_to(message, f"Готово! ✅ «{data['tasks'][num]['text']}» отмечено сделанным.")
-    except (ValueError, IndexError):
-        bot.reply_to(message, "Напиши номер дела. Например: /done 1\nПосмотреть список: /todo")
-
-@bot.message_handler(commands=["clear"])
-@premium_only
-def clear_tasks(message):
-    data["tasks"] = []
-    save()
-    bot.reply_to(message, "Список дел очищен! 🧹")
-
-# ==================== ЗАМЕТКИ ====================
-
-def notes_text():
-    if not data.get("notes"):
-        return "Заметок пока нет."
-    text = "📖 Твои заметки:\n\n"
-    for i, note in enumerate(data["notes"], 1):
-        text += f"{i}. {note['text']}\n   ({note['date']})\n"
-    return text
-
-@bot.message_handler(commands=["note"])
-@premium_only
-def add_note(message):
-    note_text = message.text.replace("/note", "").strip()
-    if not note_text:
-        bot.reply_to(message, "Напиши так: /note пароль от вайфая: 12345678")
-        return
-    data.setdefault("notes", []).append({
-        "text": note_text,
-        "date": datetime.now().strftime("%d.%m.%Y %H:%M")
-    })
-    save()
-    bot.reply_to(message, "Заметка сохранена 📝")
-
-@bot.message_handler(commands=["notes"])
-@premium_only
-def show_notes(message):
-    bot.reply_to(message, notes_text())
-
-# ==================== НАПОМИНАНИЯ ====================
-
-def reminders_text():
-    active = [r for r in data.get("reminders", []) if not r["sent"]]
-    if not active:
-        return "Активных напоминаний нет."
-    text = "🕐 Активные напоминания:\n"
-    for r in active:
-        text += f"• {r['text']} — {r['time']}\n"
-    return text
-
-@bot.message_handler(commands=["remind"])
-@premium_only
-def add_reminder(message):
-    parts = message.text.replace("/remind", "").strip().split(" ", 2)
-    if len(parts) < 3:
-        bot.reply_to(message, "Напиши так:\n/remind 2026-12-10 15:00 позвонить маме")
-        return
-    try:
-        datetime.strptime(parts[0] + " " + parts[1], "%Y-%m-%d %H:%M")
-    except ValueError:
-        bot.reply_to(message, "Не понял дату. Формат: ГГГГ-ММ-ДД ЧЧ:ММ\nНапример: 2026-12-10 15:00")
-        return
-    data.setdefault("reminders", []).append({
-        "time": parts[0] + " " + parts[1],
-        "text": parts[2],
-        "chat_id": message.chat.id,
-        "sent": False
-    })
-    save()
-    bot.reply_to(message, f"Запомнил! 🕐 Напомню «{parts[2]}» в {parts[1]} {parts[0]}")
-
-@bot.message_handler(commands=["reminds"])
-@premium_only
-def show_reminders(message):
-    bot.reply_to(message, reminders_text())
-
-# ==================== ПРЕМИУМ-ПОДПИСКА (Telegram Stars) ====================
-
-@bot.message_handler(commands=["buy"])
-def buy_subscription(message):
-    bot.send_invoice(
-        message.chat.id,
-        title="Zodyx Premium на 30 дней",
-        description="Все команды: дела, заметки, напоминания, статистика, автоответы, мут",
-        invoice_payload="sub_month",
-        provider_token="",   # для Stars токен провайдера не нужен
-        currency="XTR",      # XTR = Telegram Stars
-        prices=[LabeledPrice(label="Zodyx Premium", amount=SUB_PRICE_STARS)]
-    )
-
-@bot.pre_checkout_query_handler(func=lambda q: True)
-def pre_checkout(query):
-    bot.answer_pre_checkout_query(query.id, ok=True)
-
-@bot.message_handler(content_types=["successful_payment"])
-def successful_payment(message):
-    exp = datetime.now() + timedelta(days=30)
-    exp_str = exp.strftime("%Y-%m-%d %H:%M")
-    premium["users"][str(message.from_user.id)] = exp_str
-    save_premium()
-    bot.reply_to(message, (
-        "🎉 Оплата прошла! Zodyx Premium включён.\n"
-        f"Действует до: {exp_str[:10]}\n\n"
-        "Теперь тебе доступны ВСЕ команды — жми кнопки меню или /help!"
-    ))
-
-@bot.message_handler(commands=["sub"])
-def sub_status(message):
-    if is_premium(message.from_user.id):
-        if message.from_user.id == DEV_ID:
-            bot.reply_to(message, "⭐ У тебя Zodyx Premium! Статус: разработчик — действует навсегда.\nВсе команды открыты: /help")
-        else:
-            exp = premium["users"][str(message.from_user.id)]
-            bot.reply_to(message, f"⭐ У тебя Zodyx Premium! Действует до {exp[:10]}.\nВсе команды открыты: /help")
-    else:
-        bot.reply_to(message, f"У тебя пока нет Premium.\nЧто даёт Premium: /premium\nКупить: /buy ({SUB_PRICE_STARS} ⭐ за 30 дней)")
-
-# ===== Премиум-команда: напоминание с пометкой «важно» =====
-
-@bot.message_handler(commands=["voice"])
-@premium_only
-def premium_voice(message):
-    bot.reply_to(message, "🎤 Опиши напоминание — я его запишу с пометкой «важно» (обычные напоминания и так работают через /remind).\nФормат: /voice 2026-12-10 15:00 созвон по заказу")
-
-# ===== Премиум-команда: статистика за неделю =====
-
-@bot.message_handler(commands=["stats"])
-@premium_only
-def premium_stats(message):
-    week_ago = (datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
-
-    created_week = sum(1 for t in data["tasks"] if t.get("created", "") > week_ago)
-    done_week = sum(1 for t in data["tasks"] if t.get("done_at", "") > week_ago)
-    open_now = sum(1 for t in data["tasks"] if not t["done"])
-    old_done = sum(1 for t in data["tasks"] if t["done"])
-
-    notes_week = sum(1 for n in data.get("notes", []) if n.get("date", "")[:10] > week_ago)
-    active_reminders = sum(1 for r in data.get("reminders", []) if not r["sent"])
-
-    if created_week > 0:
-        percent = round(done_week / created_week * 100)
-    else:
-        percent = 100 if done_week > 0 else 0
-
-    if percent >= 80:
-        verdict = "🔥 Отличный темп!"
-    elif percent >= 50:
-        verdict = "💪 Хорошо, но есть куда расти!"
-    else:
-        verdict = "🐢 Давай подтянем дела!"
-
-    text = (
-        f"📊 Статистика за неделю:\n\n"
-        f"➕ Добавлено дел: {created_week}\n"
-        f"✅ Выполнено: {done_week}\n"
-        f"⬜️ Открытых сейчас: {open_now}\n"
-        f"🏆 Всего закрыто за всё время: {old_done}\n\n"
-        f"📝 Новых заметок: {notes_week}\n"
-        f"🕐 Активных напоминаний: {active_reminders}\n\n"
-        f"Продуктивность: {percent}%\n{verdict}"
-    )
-    bot.reply_to(message, text)
-
-# ==================== РЕЖИМ «ЗАНЯТ» ====================
-
-@bot.message_handler(commands=["busy"])
-@premium_only
-def busy_on(message):
-    if message.from_user.id != message.chat.id:
-        return
-    busy["on"] = True
-    save_busy()
-    bot.reply_to(message, "Режим «занят» ВКЛЮЧЁН 🔴\nТеперь я отвечаю за тебя всем, кто напишет боту.\nВыключить: /free")
-
-@bot.message_handler(commands=["free"])
-@premium_only
-def busy_off(message):
-    if message.from_user.id != message.chat.id:
-        return
-    busy["on"] = False
-    save_busy()
-    bot.reply_to(message, "Режим «занят» ВЫКЛЮЧЕН 🟢\nТеперь ты отвечаешь сам 🙂")
-
-@bot.message_handler(commands=["setreply"])
-@premium_only
-def set_reply(message):
-    if message.from_user.id != message.chat.id:
-        return
-    text = message.text.replace("/setreply", "").strip()
-    if not text:
-        bot.reply_to(message, "Напиши так: /setreply Я на уроке, отвечу после 18:00")
-        return
-    busy["reply"] = text
-    save_busy()
-    bot.reply_to(message, f"Теперь вместо тебя я говорю:\n«{text}»")
-
-# ==================== ШАБЛОНЫ ====================
-
-@bot.message_handler(commands=["newtpl"])
-@premium_only
-def new_template(message):
-    if message.from_user.id != message.chat.id:
-        return
-    parts = message.text.replace("/newtpl", "").strip().split(" ", 1)
-    if len(parts) < 2:
-        bot.reply_to(message, "Напиши так: /newtpl дома Я дома, напишу позже")
-        return
-    busy["templates"][parts[0]] = parts[1]
-    save_busy()
-    bot.reply_to(message, f"Шаблон «{parts[0]}» сохранён! Теперь пиши /tpl {parts[0]}")
-
-@bot.message_handler(commands=["tpl"])
-@premium_only
-def use_template(message):
-    if message.from_user.id != message.chat.id:
-        return
-    parts = message.text.split(" ", 1)
-    key = parts[1].strip() if len(parts) > 1 else ""
-    if not key:
-        if busy["templates"]:
-            text = "💬 Твои шаблоны:\n" + "\n".join(f"/tpl {k}" for k in busy["templates"])
-        else:
-            text = "Шаблонов пока нет.\nДобавить: /newtpl дома Я дома, напишу позже"
-        bot.reply_to(message, text)
-        return
-    if key in busy["templates"]:
-        bot.reply_to(message, busy["templates"][key])
-    else:
-        bot.reply_to(message, "Такого шаблона нет. Добавить: /newtpl " + key + " текст ответа")
-
-# ===== Готовые шаблоны для ответов клиентам (только для разработчика) =====
-
-@bot.message_handler(commands=["otpl"])
-def order_templates_cmd(message):
-    if message.from_user.id != DEV_ID:
-        return
-    text = "💬 Готовые ответы для клиентов (копируй и вставляй):\n\n"
-    for key, tpl in ORDER_TEMPLATES:
-        text += f"🔹 {key}:\n«{tpl}»\n\n"
-    text += "Чтобы шаблон был всегда под рукой — сохрани его себе: /note текст"
-    bot.reply_to(message, text)
-
-# ==================== МУТ (группа + личка) ====================
-
-@bot.message_handler(commands=["mute"])
-@premium_only
-def mute_command(message):
-    if message.chat.type in ("group", "supergroup"):
-        if not is_group_admin(message.chat.id, message.from_user.id):
-            bot.reply_to(message, "Мутить может только админ группы.")
-            return
-        if not message.reply_to_message:
-            bot.reply_to(message, "Ответь командой /mute на сообщение человека, которого хочешь замутить.")
-            return
-        target = message.reply_to_message.from_user
-        if target.is_bot:
-            bot.reply_to(message, "Ботов мутить не нужно 🙂")
-            return
-        chat_mutes = mutes.setdefault(str(message.chat.id), [])
-        if target.id in chat_mutes:
-            bot.reply_to(message, f"{target.first_name} уже в муте.")
-            return
-        chat_mutes.append(target.id)
-        save_mutes()
-        try:
-            bot.delete_message(message.chat.id, message.reply_to_message.message_id)
-        except Exception:
-            pass
-        bot.reply_to(message, f"🔇 {target.first_name} замучен. Его сообщения будут удаляться.\nРазмутить: /unmute (ответом на любое его сообщение)")
-        return
-    if message.chat.type == "private":
-        local_mute["on"] = True
-        save_local_mute()
-        bot.reply_to(message, "🔇 Режим тишины ВКЛЮЧЁН. Бот отвечает только на команды, обычные фразы игнорирует.\nВыключить: /unmute")
-
-@bot.message_handler(commands=["unmute"])
-@premium_only
-def unmute_command(message):
-    if message.chat.type == "private":
-        if local_mute.get("on", False):
-            local_mute["on"] = False
-            save_local_mute()
-            bot.reply_to(message, "🔊 Режим тишины ВЫКЛЮЧЕН. Бот снова разговаривает с тобой 🙂")
-        else:
-            bot.reply_to(message, "Тишина и так выключена 🙂")
-        return
-    if message.chat.type in ("group", "supergroup"):
-        if not is_group_admin(message.chat.id, message.from_user.id):
-            bot.reply_to(message, "Размутить может только админ группы.")
-            return
-        if not message.reply_to_message:
-            bot.reply_to(message, "Ответь /unmute на сообщение замученного человека.")
-            return
-        target = message.reply_to_message.from_user
-        chat_mutes = mutes.get(str(message.chat.id), [])
-        if target.id not in chat_mutes:
-            bot.reply_to(message, f"{target.first_name} и не был в муте.")
-            return
-        chat_mutes.remove(target.id)
-        save_mutes()
-        bot.reply_to(message, f"🔊 {target.first_name} размучен.")
-
-# ==================== АВТОМАТИЗАЦИЯ: РАСПИСАНИЕ ====================
-
-@bot.message_handler(commands=["sched"])
-@premium_only
-def add_schedule(message):
-    parts = message.text.replace("/sched", "").strip().split(" ", 1)
-    if len(parts) < 2:
-        bot.reply_to(message, "Напиши так:\n/sched 08:00 Доброе утро! Не забудь глянуть /todo")
-        return
-    try:
-        datetime.strptime(parts[0], "%H:%M")
-    except ValueError:
-        bot.reply_to(message, "Не понял время. Формат: ЧЧ:ММ\nНапример: /sched 08:00 Доброе утро!")
-        return
-    schedules.append({
-        "time": parts[0],
-        "text": parts[1],
-        "chat_id": message.chat.id,
-        "daily": True,
-        "last_sent": ""
-    })
-    save_schedules()
-    bot.reply_to(message, f"⏰ Запланировал! Каждый день в {parts[0]} буду присылать:\n«{parts[1]}»")
-
-@bot.message_handler(commands=["schedules"])
-@premium_only
-def show_schedules(message):
-    mine = [s for s in schedules if s["chat_id"] == message.chat.id]
-    if not mine:
-        bot.reply_to(message, "Расписаний пока нет.\nДобавить: /sched 08:00 текст сообщения")
-        return
-    text = "⏰ Твои расписания:\n"
-    for s in mine:
-        text += f"• {s['time']} — {s['text']}\n"
-    bot.reply_to(message, text)
-
-@bot.message_handler(commands=["unsched"])
-@premium_only
-def remove_schedule(message):
-    try:
-        num = int(message.text.replace("/unsched", "").strip()) - 1
-        mine = [s for s in schedules if s["chat_id"] == message.chat.id]
-        removed = mine.pop(num)
-        schedules.remove(removed)
-        save_schedules()
-        bot.reply_to(message, f"Убрал расписание на {removed['time']} 🗑")
-    except (ValueError, IndexError):
-        bot.reply_to(message, "Напиши номер. Посмотреть список: /schedules\nНапример: /unsched 1")
-
-# ==================== КНОПКИ МЕНЮ ====================
-
-@bot.message_handler(func=lambda m: m.chat.type == "private" and m.text in MAIN_MENU)
-def main_menu_buttons(message):
-    if message.text == "💼 Заказать сайт":
-        order_button(message)
-        return
-
-    if message.text == "⚙️ Настройки":
-        bot.send_message(message.chat.id, "Настройки — выбирай раздел 👇", reply_markup=settings_kb())
-        return
-
-    # Три кнопки с контентом — только для Premium
-    if not is_premium(message.from_user.id):
-        bot.reply_to(message, f"🔒 «{message.text}» доступно только с Premium.\nЧто даёт Premium: /premium\nКупить: /buy ({SUB_PRICE_STARS} ⭐ за 30 дней)")
-        return
-
-    if message.text == "📌 Мои задачи":
-        bot.reply_to(message, tasks_text() + "\n\nДобавить дело: /add текст\nОтметить сделанным: /done номер")
-    elif message.text == "📝 Заметки":
-        bot.reply_to(message, notes_text() + "\n\nСохранить заметку: /note текст")
-    elif message.text == "🕐 Напоминания":
-        bot.reply_to(message, reminders_text() + "\n\nДобавить: /remind ГГГГ-ММ-ДД ЧЧ:ММ текст")
-
-@bot.message_handler(func=lambda m: m.chat.type == "private" and m.text in SETTINGS_MENU)
-def settings_buttons(message):
-    if message.text == "⬅️ Меню":
-        bot.send_message(message.chat.id, "Главное меню 👇", reply_markup=main_menu_kb())
-        return
-
-    if message.text == "⭐ Premium":
-        bot.reply_to(message, PREMIUM_TEXT.replace("{price}", f"{SUB_PRICE_STARS} ⭐"))
-        return
-
-    # Остальные настройки — Premium
-    if not is_premium(message.from_user.id):
-        bot.reply_to(message, f"🔒 «{message.text}» доступно только с Premium.\nЧто даёт Premium: /premium\nКупить: /buy ({SUB_PRICE_STARS} ⭐ за 30 дней)")
-        return
-
-    if message.text == "🔴 Режим занят":
-        status = "ВКЛЮЧЁН 🔴" if busy["on"] else "ВЫКЛЮЧЕН 🟢"
-        bot.reply_to(message, f"Режим «занят»: {status}\n\nВключить: /busy\nВыключить: /free\nСменить автоответ: /setreply текст")
-    elif message.text == "💬 Шаблоны":
-        bot.reply_to(message, "💬 Шаблоны — готовые ответы одним словом.\n\nСоздать: /newtpl ключ текст\nПоказать: /tpl ключ\nСписок: /tpl\n\nГотовые шаблоны для клиентов: /otpl")
-    elif message.text == "🔇 Мут":
-        bot.reply_to(message, "🔇 Мут — для групп и лички.\n\nВ группе: ответь /mute на сообщение нарушителя (нужны права админа у бота).\nВ личке: /mute включает тишину, /unmute выключает.")
-
-# ==================== ОБЩЕНИЕ В ЛИЧКЕ (болталка) ====================
-
-@bot.message_handler(func=lambda m: m.chat.type == "private" and m.text and not m.text.startswith("/") and not busy["on"] and not local_mute.get("on", False))
-def talk(message):
-    register_user(message.from_user)
-    text = message.text.lower()
-    name = message.from_user.first_name
-
-    if "сайт" in text or "заказ" in text or "заказать" in text:
-        bot.reply_to(message, f"💼 Делаю сайты и презентации! Всё подробнее у меня на сайте:\n{SITE_LINK}\nЕсли хочешь заказать — нажми «💼 Заказать сайт» или напиши тему и срок 🙂")
-    elif "премиум" in text or "подписку" in text or "premium" in text:
-        bot.reply_to(message, PREMIUM_TEXT.replace("{price}", f"{SUB_PRICE_STARS} ⭐"))
-    elif "портфолио" in text or "примеры" in text or "работы" in text:
-        bot.reply_to(message, PORTFOLIO_TEXT)
-    elif "научить" in text or "научись" in text or "как сделать сайт" in text:
-        bot.reply_to(message, LEARN_TEXT)
-    elif "привет" in text or "здравствуй" in text or "хай" in text:
-        bot.reply_to(message, random.choice([
-            f"Привет, {name}! 👋 Как дела?",
-            "Приветик! Чем занимаешься?",
-            "Здарова! Как настроение?",
-        ]))
-    elif "как дела" in text or "как ты" in text:
-        bot.reply_to(message, random.choice([
-            "Всё отлично, работаю без перерывов 😄 А у тебя как?",
-            "Прекрасно! Готов помогать. А ты как?",
-        ]))
-    elif "что делаешь" in text:
-        bot.reply_to(message, "Общаюсь с тобой и жду команды! Напиши /help — покажу, что умею.")
-    elif "сколько тебе лет" in text or "тебе лет" in text:
-        bot.reply_to(message, "Я Zodyx, появился недавно, но уже и болтать, и делами ведать умею 😎")
-    elif "шутку" in text or "анекдот" in text:
-        bot.reply_to(message, random.choice([
-            "Почему программисты путают Хэллоуин и Рождество? Потому что Oct 31 == Dec 25 😄",
-            "— Сколько будет 2+2? — Четыре. — А если быстро? — Пять! 🤣",
-        ]))
-    elif "спасибо" in text:
-        bot.reply_to(message, "Всегда пожалуйста! 😊")
-    elif "пока" in text or "до свидания" in text:
-        bot.reply_to(message, "Пока-пока! Заходи ещё 👋")
-    elif "что умеешь" in text or "команды" in text:
-        bot.reply_to(message, HELP_TEXT)
-    elif "грустно" in text or "плохо" in text or "устал" in text:
-        bot.reply_to(message, "Эх, бывает. Расскажи, что случилось — я послушаю.")
-    elif "?" in text:
-        bot.reply_to(message, random.choice([
-            "Хм, интересный вопрос! А сам что думаешь?",
-            "Ого, надо подумать... Расскажи подробнее!",
-        ]))
-    else:
-        bot.reply_to(message, random.choice([
-            "Ага, понял! Расскажи ещё 🙂",
-            "Интересно! А почему так?",
-            "Понял тебя. А что дальше было?",
-            f"Кстати, если нужен сайт или презентация — жми «💼 Заказать сайт» 🙂",
-        ]))
-
-# ==================== АВТО-РЕАКЦИИ В ГРУППАХ ====================
-
-@bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and m.text and not m.text.startswith("/") and not is_muted(m.chat.id, m.from_user.id))
-def group_auto_reaction(message):
-    register_user(message.from_user)
-    text = message.text.lower()
-    name = message.from_user.first_name
-    me = bot.get_me()
-
-    # 1. Упомянули бота через @
-    if me.username and f"@{me.username}" in text:
-        bot.reply_to(message, "Я тут! Напиши /help или /site — покажу, что умею.")
-        return
-
-    # 2. Про заказы и сайт
-    order_keywords = ["нужно сделать", "нужен сайт", "нужна презентация", "сделать сайт",
-                      "сделать презентацию", "заказ", "заказать", "кто может сделать"]
-    if any(o in text for o in order_keywords):
-        bot.reply_to(message, (
-            f"💼 Слышал про заказ! Я делаю сайты и презентации.\n"
-            f"Примеры работ: {SITE_LINK}\n\n"
-            "Напиши мне в личку:\n"
-            "• Тему\n"
-            "• Дедлайн\n"
-            "• Бюджет (если есть)"
-        ))
-        return
-
-    # 3. Про код и CodePen
-    code_keywords = ["код", "codepen", "html", "css", "как сделать сайт"]
-    if any(k in text for k in code_keywords):
-        bot.reply_to(message, "🧑‍💻 Могу подсказать по коду! А в /learn — короткий урок, как сделать свой первый сайт.")
-        return
-
-    # 4. Приветствия
-    greetings = ["привет", "хай", "здравствуй", "hi", "hello", "ку"]
-    if any(g in text for g in greetings):
-        bot.reply_to(message, f"👋 Привет, {name}! Напиши /help — покажу команды, или /site — ссылку на сайт для заказов.")
-        return
-
-# ==================== ЛОВУШКИ (должны стоять ПОСЛЕДНИМИ!) ====================
-
-# Автоответ «занят» — всем, кто пишет боту, пока включён режим
-@bot.message_handler(func=lambda m: busy["on"])
-def auto_reply(message):
-    if message.text and message.text.startswith("/"):
-        return
-    bot.reply_to(message, busy["reply"])
-
-# Тишина в личке — молчим на обычные фразы
-@bot.message_handler(func=lambda m: m.chat.type == "private" and local_mute.get("on", False))
-def ignore_private_messages(message):
-    pass
-
-# Удаляем сообщения замученных в группах
-@bot.message_handler(func=lambda m: m.chat.type in ("group", "supergroup") and str(m.chat.id) in mutes and m.from_user.id in mutes[str(m.chat.id)])
-def delete_muted_messages(message):
-    try:
-        bot.delete_message(message.chat.id, message.message_id)
-    except Exception:
-        pass
-
-# ==================== ФОНОВЫЕ ЦИКЛЫ ====================
-
-def check_reminders():
-    now = datetime.now().strftime("%Y-%m-%d %H:%M")
-    changed = False
-    for r in data.get("reminders", []):
-        if not r["sent"] and now >= r["time"]:
-            try:
-                bot.send_message(r["chat_id"], f"🔔 НАПОМИНАЮ: {r['text']}")
-            except Exception:
-                pass
-            r["sent"] = True
-            changed = True
-    if changed:
-        save()
-
-def reminder_loop():
-    while True:
-        check_reminders()
-        time.sleep(20)
-
-def check_schedules():
-    now_str = datetime.now().strftime("%H:%M")
-    today = datetime.now().strftime("%Y-%m-%d")
-    changed = False
-    for s in schedules:
-        if s["time"] == now_str and s["last_sent"] != today:
-            try:
-                bot.send_message(s["chat_id"], s["text"])
-            except Exception:
-                pass
-            s["last_sent"] = today
-            changed = True
-    if changed:
-        save_schedules()
-
-def scheduler_loop():
-    while True:
-        check_schedules()
-        time.sleep(20)
-
-# Ежедневный отчёт разработчику — раз в день около 21:00
-REPORT_FILE = "report_data.json"
-if os.path.exists(REPORT_FILE):
-    with open(REPORT_FILE, "r", encoding="utf-8") as f:
-        report_data = json.load(f)
-else:
-    report_data = {"last_report": "", "prev_total": 0}
-
-def save_report():
-    with open(REPORT_FILE, "w", encoding="utf-8") as f:
-        json.dump(report_data, f, ensure_ascii=False, indent=2)
-
-def send_daily_report():
-    today = datetime.now().strftime("%Y-%m-%d")
-    if report_data.get("last_report") == today:
-        return
-    if datetime.now().hour < 21:
-        return
-    total = len(users_data["users"])
-    new_users = total - report_data.get("prev_total", 0)
-    today_str = datetime.now().strftime("%d.%m.%Y")
-    new_orders = sum(1 for o in orders["list"] if o["date"].startswith(today_str))
-    new_premium = sum(1 for uid, exp in premium["users"].items()
-                      if uid in users_data["users"] and users_data["users"][uid]["first_seen"].startswith(today_str))
-    try:
-        bot.send_message(DEV_ID, (
-            f"📈 Ежедневный отчёт за {today_str}:\n\n"
-            f"👥 Новых пользователей: {new_users}\n"
-            f"🌍 Всего пользователей: {total}\n"
-            f"💼 Новых заказов: {new_orders}\n"
-            f"⭐ Новых Premium: {new_premium}\n\n"
-            f"Подробнее: /users и /orders"
-        ))
-    except Exception:
-        pass
-    report_data["last_report"] = today
-    report_data["prev_total"] = total
-    save_report()
-
-def report_loop():
-    while True:
-        send_daily_report()
-        time.sleep(600)
-
-threading.Thread(target=reminder_loop, daemon=True).start()
-threading.Thread(target=scheduler_loop, daemon=True).start()
-threading.Thread(target=report_loop, daemon=True).start()
-
-print("Zodyx на связи! 🗂 (Ctrl+C чтобы остановить)")
-bot.infinity_polling()
+        "Отлично! Опиши заказ одним сообщением:\n
