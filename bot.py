@@ -143,8 +143,8 @@ def ask_ai(user_id, text):
                 "modelUri": "gpt://" + AI_FOLDER_ID + "/yandexgpt/latest",
                 "completionOptions": {"temperature": 0.6, "maxTokens": 300},
                 "messages": [
-                    {"role": "system", "content": AI_SYSTEM_PROMPT},
-                    {"role": "user", "content": text}
+                    {"role": "system", "text": AI_SYSTEM_PROMPT},
+                    {"role": "user", "text": text}
                 ]
             },
             timeout=30
@@ -542,7 +542,6 @@ def ai_chat(message):
     if not is_ai_on(message.from_user.id):
         return
     text = (message.text or "").strip()
-    print("Входящее в ИИ:", repr(text))
     if not text:
         return
     register_user(message.from_user)
