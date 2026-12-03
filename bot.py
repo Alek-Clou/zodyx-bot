@@ -3,6 +3,7 @@ import json
 import os
 import time
 import threading
+import requests
 from datetime import datetime, timedelta
 from telebot.types import LabeledPrice, ReplyKeyboardMarkup, InlineKeyboardMarkup, InlineKeyboardButton
 
@@ -16,6 +17,9 @@ ORDER_PREPAY_RUB = 400     # предоплата в рублях
 SBP_PHONE = "+7 999 002 2856"
 SBP_BANK = "Сбербанк"
 SUB_PRICE_STARS = 100      # Premium за 30 дней
+
+AI_API_KEY = os.environ.get("YANDEX_API_KEY", "")
+AI_FOLDER_ID = os.environ.get("YANDEX_FOLDER_ID", "")
 
 def load(path, default):
     if os.path.exists(path):
@@ -60,27 +64,17 @@ def is_ai_on(uid):
 
 # ==================== КНОПОЧНОЕ МЕНЮ ====================
 
-MAIN_MENU = ["💼 Заказать сайт", "⭐ Premium", "📋 Как заказать", "🤖 ИИ вкл/выкл"]
+MAIN_MENU = ["💼 Заказать сайт", "⭐ Premium", "🌐 Портфолио", "📋 Как заказать", "🤖 ИИ вкл/выкл"]
 
 def main_menu_kb():
     kb = ReplyKeyboardMarkup(resize_keyboard=True)
     kb.row("💼 Заказать сайт")
-    kb.row("⭐ Premium", "📋 Как заказать")
+    kb.row("⭐ Premium", "🌐 Портфолио")
+    kb.row("📋 Как заказать")
     kb.row("🤖 ИИ вкл/выкл")
     return kb
 
 # ==================== ТЕКСТЫ ====================
-
-HELP_TEXT = (
-    "Я Zodyx — делаю сайты и презентации 💼\n\n"
-    "Кнопки под полем ввода:\n"
-    "💼 Заказать сайт • ⭐ Premium • 📋 Как заказать\n"
-    "🤖 ИИ вкл/выкл — включить или выключить мои ответы на обычные сообщения\n\n"
-    "/site — сайт с работами\n"
-    "/portfolio — портфолио\n"
-    "/pay — способы оплаты заказа\n\n"
-    "Premium (100 ⭐ за 30 дней): приоритет в очереди заказов."
-)
 
 PREMIUM_TEXT = (
     "⭐ Zodyx Premium — 100 ⭐ за 30 дней\n\n"
@@ -88,7 +82,7 @@ PREMIUM_TEXT = (
     "• Твои заказы рассматриваются ПЕРВЫМИ\n"
     "• Пометка ⭐ возле твоих заявок\n"
     "• Приоритет при равных сроках\n\n"
-    "Купить: /buy — проверить: /sub"
+    "Купить — кнопка ниже 👇"
 )
 
 PORTFOLIO_TEXT = (
@@ -121,39 +115,49 @@ ORDER_TEMPLATES = [
     ("правки", "Правки — бесплатно! Скажите, что изменить, и я поправлю."),
 ]
 
-# ==================== БАЗОВЫЕ КОМАНДЫ ====================
+# ==================== ИИ-ЧАТ (YandexGPT) ====================
 
-@bot.message_handler(commands=["start"])
-def start(message):
-    register_user(message.from_user)
-    bot.reply_to(message, "Привет! Я Zodyx — делаю сайты и презентации 💼\nЖми кнопку ниже или /help", reply_markup=main_menu_kb())
+AI_SYSTEM_PROMPT = (
+    "Ты — Zodyx, дружелюбный помощник в Telegram-боте. Помогаешь принимать заказы "
+    "на сайты и презентации. Отвечай кратко (2-5 предложений), по-русски, живо и "
+    "по-дружески. Если спрашивают про заказ, цены или сроки — подскажи описать заказ "
+    "через кнопку «Заказать сайт»; точные цены обсуждаются с разработчиком индивидуально. "
+    "Примеры работ: " + SITE_LINK + " Не выдумывай факты о себе, не спорь на острые темы."
+)
 
-@bot.message_handler(commands=["help"])
-def help_cmd(message):
-    bot.reply_to(message, HELP_TEXT)
+ai_last = {}
 
-@bot.message_handler(commands=["menu"])
-def menu_cmd(message):
-    bot.send_message(message.chat.id, "Меню 👇", reply_markup=main_menu_kb())
+def ask_ai(user_id, text):
+    if not AI_API_KEY or not AI_FOLDER_ID:
+        return None
+    now = time.time()
+    if now - ai_last.get(user_id, 0) < 3:
+        return "__cooldown__"
+    ai_last[user_id] = now
+    try:
+        r = requests.post(
+            "https://llm.api.cloud.yandex.net/foundationModels/v1/completion",
+            headers={"Authorization": "Api-Key " + AI_API_KEY},
+            json={
+                "modelUri": "gpt://" + AI_FOLDER_ID + "/yandexgpt-lite",
+                "completionOptions": {"temperature": 0.6, "maxTokens": 300},
+                "messages": [
+                    {"role": "system", "content": AI_SYSTEM_PROMPT},
+                    {"role": "user", "content": text}
+                ]
+            },
+            timeout=30
+        )
+        r.raise_for_status()
+        return r.json()["result"]["alternatives"][0]["message"]["text"]
+    except Exception:
+        return None
 
-@bot.message_handler(commands=["site"])
-def site_cmd(message):
-    bot.reply_to(message, f"💼 Мой сайт для заказов:\n{SITE_LINK}")
+# ==================== ПОКУПКА PREMIUM ====================
 
-@bot.message_handler(commands=["portfolio"])
-def portfolio_cmd(message):
-    bot.reply_to(message, PORTFOLIO_TEXT)
-
-@bot.message_handler(commands=["premium"])
-def premium_info(message):
-    bot.reply_to(message, PREMIUM_TEXT)
-
-# ==================== PREMIUM (Telegram Stars) ====================
-
-@bot.message_handler(commands=["buy"])
-def buy_cmd(message):
+def send_invoice_sub(chat_id):
     bot.send_invoice(
-        message.chat.id,
+        chat_id,
         title="Zodyx Premium на 30 дней",
         description="Приоритет в очереди заказов на 30 дней",
         invoice_payload="sub_month",
@@ -191,17 +195,21 @@ def successful_payment(message):
     save("premium_data.json", premium)
     bot.reply_to(message, f"🎉 Premium включён! Действует до {exp[:10]}.\nТвои заказы теперь в приоритете ⭐")
 
-@bot.message_handler(commands=["sub"])
-def sub_cmd(message):
-    if is_premium(message.from_user.id):
-        if message.from_user.id == DEV_ID:
-            bot.reply_to(message, "⭐ Premium: статус разработчик — навсегда.")
-        else:
-            bot.reply_to(message, f"⭐ Premium действует до {premium['users'][str(message.from_user.id)][:10]}.")
-    else:
-        bot.reply_to(message, f"Premium нет. Купить: /buy ({SUB_PRICE_STARS} ⭐ за 30 дней)")
+@bot.callback_query_handler(func=lambda c: c.data == "buy_sub")
+def buy_sub_cb(call):
+    bot.answer_callback_query(call.id)
+    send_invoice_sub(call.message.chat.id)
 
-# ==================== АДМИН-КОМАНДЫ ====================
+# ==================== /start ====================
+
+@bot.message_handler(commands=["start"])
+def start(message):
+    if is_banned(message.from_user.id):
+        return
+    register_user(message.from_user)
+    bot.reply_to(message, "Привет! Я Zodyx — делаю сайты и презентации 💼\nЖми кнопки ниже, а можешь просто написать мне вопрос — отвечу 🤖", reply_markup=main_menu_kb())
+
+# ==================== АДМИН-КОМАНДЫ (только для тебя) ====================
 
 @bot.message_handler(commands=["users"])
 def users_cmd(message):
@@ -286,7 +294,7 @@ def order_contact(message):
     })
     save("orders_data.json", orders)
     order_idx = len(orders["list"]) - 1
-    bot.reply_to(message, "📨 Заявка отправлена! Отвечу, как увижу.\nПримеры работ: /portfolio")
+    bot.reply_to(message, "📨 Заявка отправлена! Отвечу, как увижу.\nПримеры работ: кнопка «🌐 Портфолио»")
 
     # Способ 1: счёт в звёздах (авто)
     bot.send_message(message.chat.id, (
@@ -419,42 +427,6 @@ def payno_cmd(message):
     except Exception:
         pass
 
-@bot.message_handler(commands=["pay"])
-def pay_cmd(message):
-    bot.reply_to(message, (
-        f"💳 Способы оплаты заказа:\n\n"
-        f"1️⃣ Звёзды: счёт на {ORDER_PREPAY_STARS} ⭐ приходит сразу после заявки на заказ\n\n"
-        f"2️⃣ СБП в рублях: {ORDER_PREPAY_RUB} ₽\n"
-        f"Банк: {SBP_BANK}\n"
-        f"Номер: {SBP_PHONE}\n"
-        "Переведи и напиши /paid — отправлю на проверку."
-    ))
-
-@bot.message_handler(commands=["paid"])
-def paid_cmd(message):
-    mine = [i for i, o in enumerate(orders["list"]) if o["user_id"] == message.from_user.id and not o.get("paid")]
-    if not mine:
-        bot.reply_to(message, "У тебя нет неоплаченных заказов 🙂")
-        return
-    idx = mine[-1]
-    o = orders["list"][idx]
-    if o.get("sbp_claim"):
-        bot.reply_to(message, "Заявку уже отправил — жду проверки 🙂")
-        return
-    o["sbp_claim"] = True
-    save("orders_data.json", orders)
-    bot.reply_to(message, "❗ Принял! Проверю перевод и напишу.")
-    try:
-        bot.send_message(DEV_ID, (
-            f"❗ ЗАЯВИЛ ОПЛАТУ ПО СБП (команда /paid)!\n\n"
-            f"👤 {o['name']} (id {o['user_id']})\n"
-            f"💼 Заказ №{idx + 1}\n"
-            f"Подтвердить: /payok {idx + 1}\n"
-            f"Отклонить: /payno {idx + 1}"
-        ))
-    except Exception:
-        pass
-
 # ==================== БАН ====================
 
 @bot.message_handler(commands=["ban"])
@@ -526,7 +498,18 @@ def menu_buttons(message):
         order_button(message)
         return
     if message.text == "⭐ Premium":
-        bot.reply_to(message, PREMIUM_TEXT)
+        if is_premium(message.from_user.id):
+            if message.from_user.id == DEV_ID:
+                bot.reply_to(message, "⭐ Premium: статус разработчик — навсегда.")
+            else:
+                bot.reply_to(message, f"⭐ Premium действует до {premium['users'][str(message.from_user.id)][:10]}.")
+        else:
+            kb = InlineKeyboardMarkup()
+            kb.add(InlineKeyboardButton(f"Купить Premium — {SUB_PRICE_STARS} ⭐", callback_data="buy_sub"))
+            bot.reply_to(message, PREMIUM_TEXT, reply_markup=kb)
+        return
+    if message.text == "🌐 Портфолио":
+        bot.reply_to(message, PORTFOLIO_TEXT)
         return
     if message.text == "📋 Как заказать":
         bot.reply_to(message, HOW_TEXT)
@@ -536,7 +519,7 @@ def menu_buttons(message):
         if is_ai_on(message.from_user.id):
             ai_settings["users"][uid] = False
             save("ai_data.json", ai_settings)
-            bot.reply_to(message, "🤖 ИИ выключен. Теперь я не отвечаю на обычные сообщения — только на команды и кнопки.\nВключить обратно: та же кнопка.")
+            bot.reply_to(message, "🤖 ИИ выключен. Теперь я не отвечаю на обычные сообщения — только на кнопки.\nВключить обратно: та же кнопка.")
         else:
             ai_settings["users"][uid] = True
             save("ai_data.json", ai_settings)
@@ -559,7 +542,7 @@ def ai_chat(message):
     if answer == "__cooldown__":
         return
     if answer is None:
-        bot.reply_to(message, "🤖 ИИ пока не подключён, но заказы работают!\nЖми «💼 Заказать сайт» или /help")
+        bot.reply_to(message, "🤖 ИИ пока не подключён, но заказы работают!\nЖми «💼 Заказать сайт»")
         return
     bot.send_chat_action(message.chat.id, "typing")
     if len(answer) > 3500:
