@@ -149,7 +149,9 @@ def ask_ai(user_id, text):
             },
             timeout=30
         )
-        r.raise_for_status()
+        if r.status_code != 200:
+            print("ОШИБКА ИИ: код", r.status_code, "| ответ Яндекса:", r.text[:500])
+            return None
         return r.json()["result"]["alternatives"][0]["message"]["text"]
     except Exception as e:
         print("ОШИБКА ИИ:", repr(e))
@@ -585,4 +587,6 @@ def report_loop():
 threading.Thread(target=report_loop, daemon=True).start()
 
 print("Zodyx на связи! 💼 | Ключ ИИ:", "есть" if AI_API_KEY else "НЕ НАЙДЕН", "| Каталог ИИ:", "есть" if AI_FOLDER_ID else "НЕ НАЙДЕН")
+print("Дебаг ключа: длина =", len(AI_API_KEY), "| начало =", AI_API_KEY[:6], "| конец =", AI_API_KEY[-4:])
+print("Дебаг каталога: длина =", len(AI_FOLDER_ID), "| начало =", AI_FOLDER_ID[:6])
 bot.infinity_polling()
