@@ -54,11 +54,17 @@ def is_premium(uid):
     exp = premium["users"].get(str(uid), "")
     return bool(exp) and datetime.strptime(exp, "%Y-%m-%d %H:%M") >= datetime.now()
 
+# ==================== КНОПОЧНОЕ МЕНЮ ====================
+
+MAIN_MENU = ["💼 Заказать сайт", "⭐ Premium", "📋 Как заказать"]
+
 def main_menu_kb():
     kb = ReplyKeyboardMarkup(resize_keyboard=True)
     kb.row("💼 Заказать сайт")
     kb.row("⭐ Premium", "📋 Как заказать")
     return kb
+
+# ==================== ТЕКСТЫ ====================
 
 HELP_TEXT = (
     "Я Zodyx — делаю сайты и презентации 💼\n\n"
@@ -106,12 +112,22 @@ HOW_TEXT = (
     "1. Жми «💼 Заказать сайт»\n"
     "2. Опиши заказ: тема, срок, бюджет\n"
     "3. Напиши контакт для связи\n"
-    "4. Получишь заявку — жду подтверждения!\n\n"
-    "Оплата (по желанию):\n"
+    "4. Заявка уходит мне — отвечаю в личке\n\n"
+    "Предоплата (по желанию, после заявки):\n"
     "• СБП: " + str(ORDER_PREPAY_RUB) + " ₽ на " + SBP_PHONE + " (" + SBP_BANK + ")\n"
-    "• Или звёзды: " + str(ORDER_PREPAY_STARS) + " ⭐\n"
+    "• Или счёт в звёздах придёт сразу после заявки\n"
     "Оплатил — работаю над заказом в первую очередь."
 )
+
+ORDER_TEMPLATES = [
+    ("спасибо", "Спасибо за заявку! Получил, изучу и отвечу в ближайшее время 🙂"),
+    ("срок", "Срок зависит от сложности. Обычно простой сайт — 1–2 дня. Скажите тему — назову точнее."),
+    ("цена", "Цена зависит от объёма: простая визитка — дешевле, лендинг с разделами — дороже. Напишите тему, и я назову цену."),
+    ("примеры", "Примеры моих работ можно посмотреть здесь:\n" + SITE_LINK),
+    ("правки", "Правки — бесплатно! Скажите, что изменить, и я поправлю."),
+]
+
+# ==================== БАЗОВЫЕ КОМАНДЫ ====================
 
 @bot.message_handler(commands=["start"])
 def start(message):
@@ -141,6 +157,8 @@ def learn_cmd(message):
 @bot.message_handler(commands=["premium"])
 def premium_info(message):
     bot.reply_to(message, PREMIUM_TEXT)
+
+# ==================== PREMIUM (Telegram Stars) ====================
 
 @bot.message_handler(commands=["buy"])
 def buy_cmd(message):
@@ -193,6 +211,8 @@ def sub_cmd(message):
     else:
         bot.reply_to(message, f"Premium нет. Купить: /buy ({SUB_PRICE_STARS} ⭐ за 30 дней)")
 
+# ==================== АДМИН-КОМАНДЫ ====================
+
 @bot.message_handler(commands=["users"])
 def users_cmd(message):
     if message.from_user.id != DEV_ID:
@@ -220,6 +240,15 @@ def orders_cmd(message):
         if o.get("sbp_claim") and not o.get("paid"):
             text += f"❗ Заявил оплату СБП — проверь перевод: /payok {i + 1}\n"
         text += "\n"
+    bot.reply_to(message, text)
+
+@bot.message_handler(commands=["otpl"])
+def otpl_cmd(message):
+    if message.from_user.id != DEV_ID:
+        return
+    text = "💬 Готовые ответы для клиентов (копируй и вставляй):\n\n"
+    for key, tpl in ORDER_TEMPLATES:
+        text += f"🔹 {key}:\n«{tpl}»\n\n"
     bot.reply_to(message, text)
 
 # ==================== ЗАКАЗ САЙТА ====================
@@ -269,7 +298,7 @@ def order_contact(message):
     order_idx = len(orders["list"]) - 1
     bot.reply_to(message, "📨 Заявка отправлена! Отвечу, как увижу.\nПримеры работ: /portfolio")
 
-    # Способ 1: звёзды (авто)
+    # Способ 1: счёт в звёздах (авто)
     bot.send_message(message.chat.id, (
         f"💰 Предоплата — по желанию: {ORDER_PREPAY_RUB} ₽ или {ORDER_PREPAY_STARS} ⭐\n"
         "Оплатишь — возьмусь за заказ в первую очередь.\n"
@@ -339,13 +368,12 @@ def sbp_paid_cb(call):
     except (ValueError, IndexError):
         bot.answer_callback_query(call.id)
         return
+    if o.get("sbp_claim") or o.get("paid"):
+        bot.answer_callback_query(call.id, "Заявка уже отправлена, ждём проверки 🙂")
+        return
     o["sbp_claim"] = True
     save("orders_data.json", orders)
     bot.answer_callback_query(call.id, "Отметил! Ждём проверки 🙂")
-    try:
-        bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id)
-    except Exception:
-        pass
     bot.send_message(call.message.chat.id, "❗ Принял! Проверю перевод и напишу подтверждение.")
     try:
         bot.send_message(DEV_ID, (
@@ -405,7 +433,7 @@ def payno_cmd(message):
 def pay_cmd(message):
     bot.reply_to(message, (
         f"💳 Способы оплаты заказа:\n\n"
-        f"1️⃣ Звёзды: /buy — счёт на {ORDER_PREPAY_STARS} ⭐\n\n"
+        f"1️⃣ Звёзды: счёт на {ORDER_PREPAY_STARS} ⭐ приходит сразу после заявки на заказ\n\n"
         f"2️⃣ СБП в рублях: {ORDER_PREPAY_RUB} ₽\n"
         f"Банк: {SBP_BANK}\n"
         f"Номер: {SBP_PHONE}\n"
@@ -420,6 +448,9 @@ def paid_cmd(message):
         return
     idx = mine[-1]
     o = orders["list"][idx]
+    if o.get("sbp_claim"):
+        bot.reply_to(message, "Заявку уже отправил — жду проверки 🙂")
+        return
     o["sbp_claim"] = True
     save("orders_data.json", orders)
     bot.reply_to(message, "❗ Принял! Проверю перевод и напишу.")
@@ -450,6 +481,9 @@ def ban_cmd(message):
             tid = int(message.text.replace("/ban", "", 1).strip().lstrip("id").strip())
         except ValueError:
             bot.reply_to(message, "Как банить: ответь /ban на сообщение нарушителя\nили /ban 123456789 (ID из /users)")
+            return
+        if tid == DEV_ID:
+            bot.reply_to(message, "Себя банить нельзя 🙂")
             return
         tname = users_data["users"].get(str(tid), {}).get("name", "неизвестно")
     uid = str(tid)
@@ -489,7 +523,7 @@ def bans_cmd(message):
         return
     text = f"⛔ Забаненные ({len(bans['list'])}):\n\n"
     for uid, info in bans["list"].items():
-        text += f"• {info['name']} (id {uid}) — с {info['date']}\n"
+        text += f"• {info['name']} (id {uid}) — с {info['date']}\n  Разбанить: /unban {uid}\n"
     bot.reply_to(message, text)
 
 # ==================== КНОПКИ МЕНЮ ====================
@@ -505,7 +539,7 @@ def menu_buttons(message):
     if message.text == "📋 Как заказать":
         bot.reply_to(message, HOW_TEXT)
 
-# ==================== ЛОВУШКИ (в конце!) ====================
+# ==================== ЛОВУШКА ДЛЯ БАНОВ (в конце!) ====================
 
 @bot.message_handler(func=lambda m: is_banned(m.from_user.id))
 def ignore_banned(message):
