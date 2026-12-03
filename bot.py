@@ -129,6 +129,7 @@ ai_last = {}
 
 def ask_ai(user_id, text):
     if not AI_API_KEY or not AI_FOLDER_ID:
+        print("ОШИБКА ИИ: не найдены переменные YANDEX_API_KEY или YANDEX_FOLDER_ID")
         return None
     now = time.time()
     if now - ai_last.get(user_id, 0) < 3:
@@ -139,7 +140,7 @@ def ask_ai(user_id, text):
             "https://llm.api.cloud.yandex.net/foundationModels/v1/completion",
             headers={"Authorization": "Api-Key " + AI_API_KEY},
             json={
-                "modelUri": "gpt://" + AI_FOLDER_ID + "/yandexgpt-lite",
+                "modelUri": "gpt://" + AI_FOLDER_ID + "/yandexgpt/latest",
                 "completionOptions": {"temperature": 0.6, "maxTokens": 300},
                 "messages": [
                     {"role": "system", "content": AI_SYSTEM_PROMPT},
@@ -150,7 +151,8 @@ def ask_ai(user_id, text):
         )
         r.raise_for_status()
         return r.json()["result"]["alternatives"][0]["message"]["text"]
-    except Exception:
+    except Exception as e:
+        print("ОШИБКА ИИ:", repr(e))
         return None
 
 # ==================== ПОКУПКА PREMIUM ====================
@@ -582,5 +584,5 @@ def report_loop():
 
 threading.Thread(target=report_loop, daemon=True).start()
 
-print("Zodyx на связи! 💼")
+print("Zodyx на связи! 💼 | Ключ ИИ:", "есть" if AI_API_KEY else "НЕ НАЙДЕН", "| Каталог ИИ:", "есть" if AI_FOLDER_ID else "НЕ НАЙДЕН")
 bot.infinity_polling()
