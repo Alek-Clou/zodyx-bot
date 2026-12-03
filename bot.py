@@ -72,7 +72,6 @@ HELP_TEXT = (
     "💼 Заказать сайт • ⭐ Premium • 📋 Как заказать\n\n"
     "/site — сайт с работами\n"
     "/portfolio — портфолио\n"
-    "/learn — урок: свой сайт за 15 минут\n"
     "/pay — способы оплаты заказа\n\n"
     "Premium (100 ⭐ за 30 дней): приоритет в очереди заказов."
 )
@@ -94,17 +93,6 @@ PORTFOLIO_TEXT = (
     "• Портфолио для новичков\n"
     "• Презентации\n\n"
     "Хочешь такой же? Жми «💼 Заказать сайт»"
-)
-
-LEARN_TEXT = (
-    "🚀 Свой сайт за 15 минут:\n\n"
-    "1️⃣ Открой CodePen (регистрация не нужна)\n"
-    "2️⃣ В HTML напиши:\n<h1>Мой первый сайт</h1>\n\n"
-    "3️⃣ В CSS добавь:\n"
-    "body { background: #282c34; color: white; text-align: center; padding-top: 100px; font-family: Arial; }\n\n"
-    "4️⃣ Справа уже живой сайт! 🎉\n\n"
-    "Мой шаблон: " + SITE_LINK + "\n\n"
-    "Не хочется возиться? Жми «💼 Заказать сайт» 😉"
 )
 
 HOW_TEXT = (
@@ -149,10 +137,6 @@ def site_cmd(message):
 @bot.message_handler(commands=["portfolio"])
 def portfolio_cmd(message):
     bot.reply_to(message, PORTFOLIO_TEXT)
-
-@bot.message_handler(commands=["learn"])
-def learn_cmd(message):
-    bot.reply_to(message, LEARN_TEXT)
 
 @bot.message_handler(commands=["premium"])
 def premium_info(message):
@@ -235,7 +219,7 @@ def orders_cmd(message):
     for i in range(max(0, len(orders["list"]) - 10), len(orders["list"])):
         o = orders["list"][i]
         mark = f" 💰 ОПЛАЧЕН ({o.get('paid_method', '')})" if o.get("paid") else ""
-        star = " ⭐" if is_premium(o.get("user_id", 0)) else ""
+        star = " ⭐" if o.get("user_id") != DEV_ID and is_premium(o.get("user_id", 0)) else ""
         text += f"№{i + 1} {o['date']} — {o['name']}{star}{mark}\n{o['text']}\n📞 {o.get('contact', 'не указан')}\n"
         if o.get("sbp_claim") and not o.get("paid"):
             text += f"❗ Заявил оплату СБП — проверь перевод: /payok {i + 1}\n"
@@ -265,7 +249,7 @@ def order_button(message):
         "Отменить: напиши «отмена»"
     ))
 
-@bot.message_handler(func=lambda m: m.chat.type == "private" and m.chat.id in awaiting_order and m.text and not m.text.startswith("/"))
+@bot.message_handler(func=lambda m: m.chat.type == "private" and m.chat.id in awaiting_order and m.text and not m.text.startswith("/") and m.text not in MAIN_MENU)
 def order_receive(message):
     awaiting_order.discard(message.chat.id)
     if message.text.lower().strip() == "отмена":
@@ -279,7 +263,7 @@ def order_receive(message):
         "Отменить: «отмена»"
     ))
 
-@bot.message_handler(func=lambda m: m.chat.type == "private" and m.chat.id in awaiting_contact and m.text and not m.text.startswith("/"))
+@bot.message_handler(func=lambda m: m.chat.type == "private" and m.chat.id in awaiting_contact and m.text and not m.text.startswith("/") and m.text not in MAIN_MENU)
 def order_contact(message):
     contact = message.text.strip()
     order_text = awaiting_contact.pop(message.chat.id)
@@ -330,7 +314,7 @@ def order_contact(message):
     bot.send_message(message.chat.id, "После перевода нажми кнопку:", reply_markup=kb)
 
     try:
-        star = " ⭐ PREMIUM" if is_premium(message.from_user.id) else ""
+        star = " ⭐ PREMIUM" if message.from_user.id != DEV_ID and is_premium(message.from_user.id) else ""
         sent = bot.send_message(DEV_ID, (
             f"🔔 НОВЫЙ ЗАКАЗ №{order_idx + 1}{star}!\n\n"
             f"👤 {message.from_user.first_name} (id {message.from_user.id})\n"
@@ -530,6 +514,8 @@ def bans_cmd(message):
 
 @bot.message_handler(func=lambda m: m.chat.type == "private" and m.text in MAIN_MENU)
 def menu_buttons(message):
+    awaiting_order.discard(message.chat.id)
+    awaiting_contact.pop(message.chat.id, None)
     if message.text == "💼 Заказать сайт":
         order_button(message)
         return
