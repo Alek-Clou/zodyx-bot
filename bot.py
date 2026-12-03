@@ -31,6 +31,7 @@ orders = load("orders_data.json", {"list": []})
 premium = load("premium_data.json", {"users": {}})
 users_data = load("users_data.json", {"users": {}})
 bans = load("bans_data.json", {"list": {}})
+ai_settings = load("ai_data.json", {"users": {}})  # {uid: true/false} — по умолчанию включён
 
 awaiting_order = set()
 awaiting_contact = {}
@@ -54,14 +55,18 @@ def is_premium(uid):
     exp = premium["users"].get(str(uid), "")
     return bool(exp) and datetime.strptime(exp, "%Y-%m-%d %H:%M") >= datetime.now()
 
+def is_ai_on(uid):
+    return ai_settings["users"].get(str(uid), True)
+
 # ==================== КНОПОЧНОЕ МЕНЮ ====================
 
-MAIN_MENU = ["💼 Заказать сайт", "⭐ Premium", "📋 Как заказать"]
+MAIN_MENU = ["💼 Заказать сайт", "⭐ Premium", "📋 Как заказать", "🤖 ИИ вкл/выкл"]
 
 def main_menu_kb():
     kb = ReplyKeyboardMarkup(resize_keyboard=True)
     kb.row("💼 Заказать сайт")
     kb.row("⭐ Premium", "📋 Как заказать")
+    kb.row("🤖 ИИ вкл/выкл")
     return kb
 
 # ==================== ТЕКСТЫ ====================
@@ -69,7 +74,8 @@ def main_menu_kb():
 HELP_TEXT = (
     "Я Zodyx — делаю сайты и презентации 💼\n\n"
     "Кнопки под полем ввода:\n"
-    "💼 Заказать сайт • ⭐ Premium • 📋 Как заказать\n\n"
+    "💼 Заказать сайт • ⭐ Premium • 📋 Как заказать\n"
+    "🤖 ИИ вкл/выкл — включить или выключить мои ответы на обычные сообщения\n\n"
     "/site — сайт с работами\n"
     "/portfolio — портфолио\n"
     "/pay — способы оплаты заказа\n\n"
@@ -524,12 +530,41 @@ def menu_buttons(message):
         return
     if message.text == "📋 Как заказать":
         bot.reply_to(message, HOW_TEXT)
+        return
+    if message.text == "🤖 ИИ вкл/выкл":
+        uid = str(message.from_user.id)
+        if is_ai_on(message.from_user.id):
+            ai_settings["users"][uid] = False
+            save("ai_data.json", ai_settings)
+            bot.reply_to(message, "🤖 ИИ выключен. Теперь я не отвечаю на обычные сообщения — только на команды и кнопки.\nВключить обратно: та же кнопка.")
+        else:
+            ai_settings["users"][uid] = True
+            save("ai_data.json", ai_settings)
+            bot.reply_to(message, "🤖 ИИ включён! Пиши мне что угодно — отвечу 🙂")
 
 # ==================== ЛОВУШКА ДЛЯ БАНОВ (в конце!) ====================
 
 @bot.message_handler(func=lambda m: is_banned(m.from_user.id))
 def ignore_banned(message):
     pass
+
+# ==================== ИИ-ЧАТ: обычные сообщения (после бан-ловушки) ====================
+
+@bot.message_handler(func=lambda m: m.chat.type == "private" and m.text and not m.text.startswith("/"))
+def ai_chat(message):
+    if not is_ai_on(message.from_user.id):
+        return
+    register_user(message.from_user)
+    answer = ask_ai(message.from_user.id, message.text.strip())
+    if answer == "__cooldown__":
+        return
+    if answer is None:
+        bot.reply_to(message, "🤖 ИИ пока не подключён, но заказы работают!\nЖми «💼 Заказать сайт» или /help")
+        return
+    bot.send_chat_action(message.chat.id, "typing")
+    if len(answer) > 3500:
+        answer = answer[:3500] + "…"
+    bot.reply_to(message, answer)
 
 # ==================== ЕЖЕДНЕВНЫЙ ОТЧЁТ И ЗАПУСК ====================
 
