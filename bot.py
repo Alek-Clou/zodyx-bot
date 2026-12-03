@@ -541,8 +541,12 @@ def ignore_banned(message):
 def ai_chat(message):
     if not is_ai_on(message.from_user.id):
         return
+    text = (message.text or "").strip()
+    print("Входящее в ИИ:", repr(text))
+    if not text:
+        return
     register_user(message.from_user)
-    answer = ask_ai(message.from_user.id, message.text.strip())
+    answer = ask_ai(message.from_user.id, text)
     if answer == "__cooldown__":
         return
     if answer is None:
