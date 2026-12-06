@@ -4,7 +4,7 @@ import os
 import time
 import threading
 import requests
-from datetime import datetime, timedelta
+from datetime import datetime
 from telebot.types import LabeledPrice, ReplyKeyboardMarkup, InlineKeyboardMarkup, InlineKeyboardButton
 
 TOKEN = os.environ.get("BOT_TOKEN")
@@ -16,7 +16,6 @@ ORDER_PREPAY_STARS = 200   # предоплата в звёздах
 ORDER_PREPAY_RUB = 400     # предоплата в рублях
 SBP_PHONE = "+7 999 002 2856"
 SBP_BANK = "Сбербанк"
-SUB_PRICE_STARS = 100      # Premium за 30 дней
 
 AI_API_KEY = os.environ.get("YANDEX_API_KEY", "")
 AI_FOLDER_ID = os.environ.get("YANDEX_FOLDER_ID", "")
@@ -32,7 +31,6 @@ def save(path, obj):
         json.dump(obj, f, ensure_ascii=False, indent=2)
 
 orders = load("orders_data.json", {"list": []})
-premium = load("premium_data.json", {"users": {}})
 users_data = load("users_data.json", {"users": {}})
 bans = load("bans_data.json", {"list": {}})
 ai_settings = load("ai_data.json", {"users": {}})  # {uid: true/false} — по умолчанию включён
@@ -53,37 +51,21 @@ def register_user(user):
 def is_banned(uid):
     return str(uid) in bans["list"]
 
-def is_premium(uid):
-    if uid == DEV_ID:
-        return True
-    exp = premium["users"].get(str(uid), "")
-    return bool(exp) and datetime.strptime(exp, "%Y-%m-%d %H:%M") >= datetime.now()
-
 def is_ai_on(uid):
     return ai_settings["users"].get(str(uid), True)
 
 # ==================== КНОПОЧНОЕ МЕНЮ ====================
 
-MAIN_MENU = ["💼 Заказать сайт", "⭐ Premium", "🌐 Портфолио", "📋 Как заказать", "🤖 ИИ вкл/выкл"]
+MAIN_MENU = ["💼 Заказать сайт", "🌐 Портфолио", "📋 Как заказать", "🤖 ИИ вкл/выкл"]
 
 def main_menu_kb():
     kb = ReplyKeyboardMarkup(resize_keyboard=True)
     kb.row("💼 Заказать сайт")
-    kb.row("⭐ Premium", "🌐 Портфолио")
-    kb.row("📋 Как заказать")
+    kb.row("🌐 Портфолио", "📋 Как заказать")
     kb.row("🤖 ИИ вкл/выкл")
     return kb
 
 # ==================== ТЕКСТЫ ====================
-
-PREMIUM_TEXT = (
-    "⭐ Zodyx Premium — 100 ⭐ за 30 дней\n\n"
-    "Что даёт:\n"
-    "• Твои заказы рассматриваются ПЕРВЫМИ\n"
-    "• Пометка ⭐ возле твоих заявок\n"
-    "• Приоритет при равных сроках\n\n"
-    "Купить — кнопка ниже 👇"
-)
 
 PORTFOLIO_TEXT = (
     "💼 Моё мини-портфолио:\n\n"
@@ -157,18 +139,7 @@ def ask_ai(user_id, text):
         print("ОШИБКА ИИ:", repr(e))
         return None
 
-# ==================== ПОКУПКА PREMIUM ====================
-
-def send_invoice_sub(chat_id):
-    bot.send_invoice(
-        chat_id,
-        title="Zodyx Premium на 30 дней",
-        description="Приоритет в очереди заказов на 30 дней",
-        invoice_payload="sub_month",
-        provider_token="",
-        currency="XTR",
-        prices=[LabeledPrice(label="Zodyx Premium", amount=SUB_PRICE_STARS)]
-    )
+# ==================== ПРЕДОПЛАТА (звёзды) ====================
 
 @bot.pre_checkout_query_handler(func=lambda q: True)
 def pre_checkout(query):
@@ -177,32 +148,23 @@ def pre_checkout(query):
 @bot.message_handler(content_types=["successful_payment"])
 def successful_payment(message):
     payload = message.successful_payment.invoice_payload
-    if payload.startswith("order_prepay_"):
-        try:
-            idx = int(payload.split("_", 2)[2])
-            o = orders["list"][idx]
-            o["paid"] = True
-            o["paid_method"] = "звёзды"
-            o["paid_amount"] = f"{message.successful_payment.total_amount} ⭐"
-            o["paid_date"] = datetime.now().strftime("%d.%m.%Y %H:%M")
-            save("orders_data.json", orders)
-        except Exception:
-            o = None
-        bot.reply_to(message, "💰 Предоплата получена! Заказ помечен как оплаченный.")
-        try:
-            bot.send_message(DEV_ID, f"💰 ПРЕДОПЛАТА (звёзды)!\n👤 {message.from_user.first_name} (id {message.from_user.id})\n💵 {message.successful_payment.total_amount} ⭐")
-        except Exception:
-            pass
+    if not payload.startswith("order_prepay_"):
         return
-    exp = (datetime.now() + timedelta(days=30)).strftime("%Y-%m-%d %H:%M")
-    premium["users"][str(message.from_user.id)] = exp
-    save("premium_data.json", premium)
-    bot.reply_to(message, f"🎉 Premium включён! Действует до {exp[:10]}.\nТвои заказы теперь в приоритете ⭐")
-
-@bot.callback_query_handler(func=lambda c: c.data == "buy_sub")
-def buy_sub_cb(call):
-    bot.answer_callback_query(call.id)
-    send_invoice_sub(call.message.chat.id)
+    try:
+        idx = int(payload.split("_", 2)[2])
+        o = orders["list"][idx]
+        o["paid"] = True
+        o["paid_method"] = "звёзды"
+        o["paid_amount"] = f"{message.successful_payment.total_amount} ⭐"
+        o["paid_date"] = datetime.now().strftime("%d.%m.%Y %H:%M")
+        save("orders_data.json", orders)
+    except Exception:
+        o = None
+    bot.reply_to(message, "💰 Предоплата получена! Заказ помечен как оплаченный.")
+    try:
+        bot.send_message(DEV_ID, f"💰 ПРЕДОПЛАТА (звёзды)!\n👤 {message.from_user.first_name} (id {message.from_user.id})\n💵 {message.successful_payment.total_amount} ⭐")
+    except Exception:
+        pass
 
 # ==================== /start ====================
 
@@ -220,8 +182,7 @@ def users_cmd(message):
     if message.from_user.id != DEV_ID:
         return
     total = len(users_data["users"])
-    payed = sum(1 for uid in users_data["users"] if int(uid) != DEV_ID and is_premium(int(uid)))
-    text = f"📊 Пользователей: {total}\n⭐ С Premium (без тебя): {payed}\n💼 Заказов: {len(orders['list'])}\n\nПоследние 10:\n"
+    text = f"📊 Пользователей: {total}\n💼 Заказов: {len(orders['list'])}\n\nПоследние 10:\n"
     for uid, info in list(users_data["users"].items())[-10:]:
         text += f"• {info['name']} (id {uid}) — с {info['first_seen']}\n"
     bot.reply_to(message, text)
@@ -237,8 +198,7 @@ def orders_cmd(message):
     for i in range(max(0, len(orders["list"]) - 10), len(orders["list"])):
         o = orders["list"][i]
         mark = f" 💰 ОПЛАЧЕН ({o.get('paid_method', '')})" if o.get("paid") else ""
-        star = " ⭐" if o.get("user_id") != DEV_ID and is_premium(o.get("user_id", 0)) else ""
-        text += f"№{i + 1} {o['date']} — {o['name']}{star}{mark}\n{o['text']}\n📞 {o.get('contact', 'не указан')}\n"
+        text += f"№{i + 1} {o['date']} — {o['name']}{mark}\n{o['text']}\n📞 {o.get('contact', 'не указан')}\n"
         if o.get("sbp_claim") and not o.get("paid"):
             text += f"❗ Заявил оплату СБП — проверь перевод: /payok {i + 1}\n"
         text += "\n"
@@ -332,9 +292,8 @@ def order_contact(message):
     bot.send_message(message.chat.id, "После перевода нажми кнопку:", reply_markup=kb)
 
     try:
-        star = " ⭐ PREMIUM" if message.from_user.id != DEV_ID and is_premium(message.from_user.id) else ""
         sent = bot.send_message(DEV_ID, (
-            f"🔔 НОВЫЙ ЗАКАЗ №{order_idx + 1}{star}!\n\n"
+            f"🔔 НОВЫЙ ЗАКАЗ №{order_idx + 1}!\n\n"
             f"👤 {message.from_user.first_name} (id {message.from_user.id})\n"
             f"📞 Контакт: {contact}\n"
             f"🕐 {datetime.now().strftime('%d.%m.%Y %H:%M')}\n\n"
@@ -500,17 +459,6 @@ def menu_buttons(message):
     awaiting_contact.pop(message.chat.id, None)
     if message.text == "💼 Заказать сайт":
         order_button(message)
-        return
-    if message.text == "⭐ Premium":
-        if is_premium(message.from_user.id):
-            if message.from_user.id == DEV_ID:
-                bot.reply_to(message, "⭐ Premium: статус разработчик — навсегда.")
-            else:
-                bot.reply_to(message, f"⭐ Premium действует до {premium['users'][str(message.from_user.id)][:10]}.")
-        else:
-            kb = InlineKeyboardMarkup()
-            kb.add(InlineKeyboardButton(f"Купить Premium — {SUB_PRICE_STARS} ⭐", callback_data="buy_sub"))
-            bot.reply_to(message, PREMIUM_TEXT, reply_markup=kb)
         return
     if message.text == "🌐 Портфолио":
         bot.reply_to(message, PORTFOLIO_TEXT)
