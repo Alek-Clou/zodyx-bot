@@ -15,7 +15,10 @@ if not TOKEN:
     raise SystemExit("Не найдена переменная окружения BOT_TOKEN")
 
 DEV_ID = int(os.environ.get("DEV_ID", "7717764991"))
-SITE_LINK = "https://codepen.io/zflffgaw-the-builder/pen/01a2359c-1e90-71c2-9692-42555ecc09ed/debug/"
+# /full/ — открывает только сам сайт на весь экран, без редактора и кода
+SITE_LINK = "https://codepen.io/zflffgaw-the-builder/full/01a2359c-1e90-71c2-9692-42555ecc09ed"
+# Название, которое видит клиент вместо длинной ссылки (меняй как хочешь)
+SITE_NAME = "🌐 Открыть мой сайт"
 
 ORDER_PREPAY_STARS = 200   # предоплата в звёздах
 ORDER_PREPAY_RUB = 400     # предоплата в рублях
@@ -154,6 +157,13 @@ def main_menu_kb():
     return kb
 
 
+def portfolio_kb():
+    kb = InlineKeyboardMarkup()
+    kb.add(InlineKeyboardButton(SITE_NAME, url=SITE_LINK))
+    kb.add(InlineKeyboardButton("💼 Хочу такой же", callback_data="start_order"))
+    return kb
+
+
 def order_cta_kb(text="💼 Оформить заявку"):
     kb = InlineKeyboardMarkup()
     kb.add(InlineKeyboardButton(text, callback_data="start_order"))
@@ -170,7 +180,7 @@ def kb_from(options, prefix, per_row=2):
 
 PORTFOLIO_TEXT = (
     "💼 Моё мини-портфолио:\n\n"
-    "1. Сайт-витрина с проектами\n👉 " + SITE_LINK + "\n\n"
+    "1. Сайт-витрина с проектами\n👉 <a href=\"" + SITE_LINK + "\">" + SITE_NAME + "</a>\n\n"
     "Что я делаю:\n"
     "• Сайты-визитки и лендинги\n"
     "• Портфолио для новичков\n"
@@ -230,7 +240,7 @@ def ai_system_prompt():
          "на сайты и презентации. Отвечай кратко (2-5 предложений), по-русски, живо и "
          "по-дружески. Если спрашивают про заказ, цены или сроки — подскажи оформить заявку "
          "через кнопку «Заказать сайт»; оценка задачи бесплатная. "
-         "Примеры работ: " + SITE_LINK + " Не выдумывай факты о себе, не спорь на острые темы. ")
+         "Примеры работ — в разделе «Портфолио» (кнопка в меню); сам ссылки не пиши. Не выдумывай факты о себе, не спорь на острые темы. ")
     if PRICES:
         p += "Прайс: " + "; ".join(f"{a} — {b} ({c})" for a, b, c in PRICES) + ". "
     else:
@@ -976,7 +986,8 @@ def menu_buttons(message):
     elif t == "💰 Цены":
         bot.send_message(uid, prices_text(), reply_markup=order_cta_kb("💼 Узнать цену для моей задачи"))
     elif t == "🌐 Портфолио":
-        bot.send_message(uid, PORTFOLIO_TEXT, reply_markup=order_cta_kb("💼 Хочу такой же"))
+        bot.send_message(uid, PORTFOLIO_TEXT, parse_mode="HTML", reply_markup=portfolio_kb(),
+                         disable_web_page_preview=True)
     elif t == "⭐ Отзывы":
         bot.send_message(uid, reviews_text(), reply_markup=order_cta_kb())
     elif t == "📋 Как заказать":
