@@ -7,7 +7,7 @@ import threading
 import requests
 from datetime import datetime
 from urllib.parse import quote
-from telebot.types import ReplyKeyboardMarkup, InlineKeyboardMarkup, InlineKeyboardButton
+from telebot.types import LabeledPrice, ReplyKeyboardMarkup, InlineKeyboardMarkup, InlineKeyboardButton
 
 # ==================== НАСТРОЙКИ ====================
 
@@ -30,6 +30,13 @@ STAR_PACKS = [
 ]
 SBP_PHONE = "+7 999 002 2856"
 SBP_BANK = "Сбербанк"
+
+# Оплата картой через Telegram Payments (токен из @BotFather → Payments, например ЮKassa)
+PAY_PROVIDER_TOKEN = os.environ.get("PAY_PROVIDER_TOKEN", "")
+# Если в ЮKassa включены чеки (54-ФЗ): поставь PAY_RECEIPT=1 и коды под свою систему налогообложения
+PAY_RECEIPT = os.environ.get("PAY_RECEIPT", "0") == "1"
+PAY_VAT_CODE = int(os.environ.get("PAY_VAT_CODE", "1"))          # 1 = без НДС
+PAY_TAX_SYSTEM = int(os.environ.get("PAY_TAX_SYSTEM", "1"))      # 1 = общая, 2 = УСН доход, 3 = УСН доход-расход
 
 REF_DISCOUNT = 10          # скидка (%) другу и тому, кто его пригласил
 
@@ -939,11 +946,14 @@ def create_star_order(user, target):
         idx = len(star_orders["list"]) - 1
         save("star_orders_data.json", star_orders)
     kb = InlineKeyboardMarkup()
-    kb.add(InlineKeyboardButton("💳 Я оплатил", callback_data=f"spaid_{idx}"))
+    if PAY_PROVIDER_TOKEN:
+        kb.add(InlineKeyboardButton(f"💳 Оплатить картой {rub} ₽", callback_data=f"scard_{idx}"))
+    kb.add(InlineKeyboardButton("✅ Я оплатил по СБП", callback_data=f"spaid_{idx}"))
     bot.send_message(user.id, (
-        f"💳 Оплата по СБП:\n\nСумма: {rub} ₽\nБанк: {SBP_BANK}\nНомер: {SBP_PHONE}\n"
+        f"💳 Оплата заказа звёзд.\n\nПеревод по СБП:\nСумма: {rub} ₽\nБанк: {SBP_BANK}\nНомер: {SBP_PHONE}\n"
         f"Комментарий к переводу (если банк позволяет): ЗВЁЗДЫ-{idx + 1}\n\n"
-        f"Получишь: ⭐ {n} на {target}\n\nПосле перевода нажми кнопку 👇"), reply_markup=kb)
+        f"Получишь: ⭐ {n} на {target}\n\nМожно оплатить картой (кнопка ниже) или переводом по СБП — "
+        f"тогда после перевода нажми «Я оплатил по СБП» 👇"), reply_markup=kb)
 
 
 @bot.callback_query_handler(func=lambda c: c.data and c.data.startswith("spack_"))
@@ -1011,6 +1021,96 @@ def cb_star_paid(call):
             f"⭐ ЗАЯВКА НА ЗВЁЗДЫ №{idx + 1}\n\n👤 {o['name']} (id {o['user_id']})\n"
             f"⭐ {o['stars']} → {o['target']}\n💵 {o['rub']} ₽ (комментарий: ЗВЁЗДЫ-{idx + 1})\n\n"
             f"Оплата пришла: /starok {idx + 1}\nНе нашёл: /starno {idx + 1}"))
+    except Exception:
+        pass
+
+
+def _star_order_of(call_data_part, user_id):
+    try:
+        idx = int(call_data_part)
+        o = star_orders["list"][idx] if idx >= 0 else None
+    except (ValueError, IndexError):
+        return None, None
+    if not o or o["user_id"] != user_id:
+        return None, None
+    return idx, o
+
+
+@bot.callback_query_handler(func=lambda c: c.data and c.data.startswith("scard_"))
+def cb_star_card(call):
+    idx, o = _star_order_of(call.data.split("_")[1], call.from_user.id)
+    if o is None or not PAY_PROVIDER_TOKEN:
+        bot.answer_callback_query(call.id)
+        return
+    if o["status"] not in ("wait", "claim"):
+        bot.answer_callback_query(call.id, "Эта заявка уже оплачена 🙂")
+        return
+    bot.answer_callback_query(call.id)
+    extra = {}
+    if PAY_RECEIPT:
+        extra = dict(need_email=True, send_email_to_provider=True, provider_data=json.dumps({"receipt": {
+            "tax_system_code": PAY_TAX_SYSTEM,
+            "items": [{"description": f"Звёзды Telegram x{o['stars']}"[:128], "quantity": "1.00",
+                       "amount": {"value": f"{o['rub']:.2f}", "currency": "RUB"}, "vat_code": PAY_VAT_CODE}]}}))
+    try:
+        bot.send_invoice(
+            call.from_user.id,
+            title=f"⭐ {o['stars']} звёзд",
+            description=f"Звёзды Telegram ({o['stars']} шт.) на {o['target']}",
+            invoice_payload=f"stars_{idx}",
+            provider_token=PAY_PROVIDER_TOKEN,
+            currency="RUB",
+            prices=[LabeledPrice(label=f"{o['stars']} звёзд", amount=int(round(o["rub"] * 100)))],
+            **extra
+        )
+    except Exception as e:
+        print("ОШИБКА счёта (карта):", repr(e))
+        try:
+            bot.send_message(DEV_ID, f"⚠️ Не удалось выставить счёт картой: {e!r}")
+        except Exception:
+            pass
+        bot.send_message(call.from_user.id, "Не получилось выставить счёт картой 😕 Оплати переводом по СБП или напиши мне.")
+
+
+@bot.pre_checkout_query_handler(func=lambda q: True)
+def pre_checkout(query):
+    payload = query.invoice_payload or ""
+    ok = False
+    if payload.startswith("stars_"):
+        try:
+            idx = int(payload.split("_")[1])
+            ok = idx >= 0 and star_orders["list"][idx]["status"] in ("wait", "claim")
+        except (ValueError, IndexError):
+            ok = False
+    if ok:
+        bot.answer_pre_checkout_query(query.id, ok=True)
+    else:
+        bot.answer_pre_checkout_query(query.id, ok=False,
+                                      error_message="Заявка уже оплачена или закрыта. Оформи новую в разделе «Купить звёзды».")
+
+
+@bot.message_handler(content_types=["successful_payment"])
+def successful_payment(message):
+    sp = message.successful_payment
+    if not sp.invoice_payload.startswith("stars_"):
+        return
+    try:
+        idx = int(sp.invoice_payload.split("_")[1])
+        o = star_orders["list"][idx]
+    except (ValueError, IndexError):
+        return
+    with LOCK:
+        o["status"] = "paid"
+        o["paid_method"] = "карта"
+        o["paid_amount"] = f"{sp.total_amount / 100:.0f} ₽"
+        o["paid_date"] = now_str()
+        save("star_orders_data.json", star_orders)
+    bot.send_message(message.chat.id, f"💰 Оплата получена! Отправляю ⭐ {o['stars']} на {o['target']} — напишу, когда будет готово.")
+    try:
+        bot.send_message(DEV_ID, (
+            f"💰 ОПЛАТА КАРТОЙ — заявка на звёзды №{idx + 1}\n\n👤 {o['name']} (id {o['user_id']})\n"
+            f"⭐ {o['stars']} → {o['target']}\n💵 {sp.total_amount / 100:.0f} ₽\n\n"
+            f"Отправь звёзды, затем: /stardone {idx + 1}"))
     except Exception:
         pass
 
