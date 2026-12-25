@@ -6,7 +6,7 @@ import threading
 import requests
 from datetime import datetime
 from urllib.parse import quote
-from telebot.types import LabeledPrice, ReplyKeyboardMarkup, InlineKeyboardMarkup, InlineKeyboardButton
+from telebot.types import ReplyKeyboardMarkup, InlineKeyboardMarkup, InlineKeyboardButton
 
 # ==================== НАСТРОЙКИ ====================
 
@@ -19,11 +19,6 @@ DEV_ID = int(os.environ.get("DEV_ID", "7717764991"))
 SITE_LINK = "https://codepen.io/zflffgaw-the-builder/full/01a2359c-1e90-71c2-9692-42555ecc09ed"
 # Название, которое видит клиент вместо длинной ссылки (меняй как хочешь)
 SITE_NAME = "🌐 Открыть мой сайт"
-
-ORDER_PREPAY_STARS = 200   # предоплата в звёздах
-ORDER_PREPAY_RUB = 400     # предоплата в рублях
-SBP_PHONE = "+7 999 002 2856"
-SBP_BANK = "Сбербанк"
 
 REF_DISCOUNT = 10          # скидка (%) другу и тому, кто его пригласил
 
@@ -194,11 +189,7 @@ HOW_TEXT = (
     "2. Выбери тип, срок и бюджет кнопками (30 секунд)\n"
     "3. Коротко опиши задачу и оставь контакт\n"
     "4. Заявка уходит мне — отвечаю лично здесь же\n\n"
-    "Оценка задачи — бесплатно. Правки — бесплатно.\n\n"
-    "Предоплата (по желанию, после заявки):\n"
-    "• СБП: " + str(ORDER_PREPAY_RUB) + " ₽ на " + SBP_PHONE + " (" + SBP_BANK + ")\n"
-    "• Или " + str(ORDER_PREPAY_STARS) + " ⭐ прямо в Telegram\n"
-    "Оплатил — работаю над заказом в первую очередь."
+    "Оценка задачи — бесплатно. Правки — бесплатно."
 )
 
 ORDER_TEMPLATES = [
@@ -297,33 +288,6 @@ def ignore_banned_cb(call):
     bot.answer_callback_query(call.id)
 
 
-# ==================== ОПЛАТА ЗВЁЗДАМИ ====================
-
-@bot.pre_checkout_query_handler(func=lambda q: True)
-def pre_checkout(query):
-    bot.answer_pre_checkout_query(query.id, ok=True)
-
-
-@bot.message_handler(content_types=["successful_payment"])
-def successful_payment(message):
-    payload = message.successful_payment.invoice_payload
-    if not payload.startswith("order_prepay_"):
-        return
-    o = get_order(payload.split("_", 2)[2])
-    if o:
-        with LOCK:
-            o["paid"] = True
-            o["paid_method"] = "звёзды"
-            o["paid_amount"] = f"{message.successful_payment.total_amount} ⭐"
-            o["paid_date"] = now_str()
-            save("orders_data.json", orders)
-    bot.reply_to(message, "💰 Предоплата получена! Заказ помечен как оплаченный — берусь в первую очередь.")
-    try:
-        bot.send_message(DEV_ID, f"💰 ПРЕДОПЛАТА (звёзды)!\n👤 {message.from_user.first_name} (id {message.from_user.id})\n💵 {message.successful_payment.total_amount} ⭐")
-    except Exception:
-        pass
-
-
 # ==================== /start, /stop ====================
 
 @bot.message_handler(commands=["start"])
@@ -370,7 +334,6 @@ def admin_cmd(message):
         "🛠 Команды разработчика:\n\n"
         "/orders — последние заказы\n"
         "/status N work|done|cancel — сменить статус (клиент получит уведомление)\n"
-        "/payok N, /payno N — подтвердить / отклонить оплату СБП\n"
         "/stats — статистика и воронка\n"
         "/users — пользователи\n"
         "/otpl — шаблоны ответов\n"
@@ -399,7 +362,6 @@ def stats_cmd(message):
     users = users_data["users"]
     ol = orders["list"]
     buyers = {o.get("user_id") for o in ol}
-    paid = sum(1 for o in ol if o.get("paid"))
     refs = sum(1 for u in users.values() if u.get("ref_by"))
     subs = sum(1 for u in users.values() if u.get("subscribed", True))
     conv = (len(buyers) / len(users) * 100) if users else 0
@@ -409,7 +371,7 @@ def stats_cmd(message):
         by_status[s] = by_status.get(s, 0) + 1
     t = (f"📈 Статистика\n\n👥 Пользователей: {len(users)} (подписаны на рассылку: {subs})\n"
          f"🎁 Пришли по рефералке: {refs}\n💼 Заказов: {len(ol)} от {len(buyers)} чел.\n"
-         f"📊 Конверсия в заказ: {conv:.1f}%\n💰 Оплачено: {paid}\n\nСтатусы:\n")
+         f"📊 Конверсия в заказ: {conv:.1f}%\n\nСтатусы:\n")
     for k, label in STATUS_LABELS.items():
         t += f"{label}: {by_status.get(k, 0)}\n"
     bot.reply_to(message, t)
@@ -425,15 +387,12 @@ def orders_cmd(message):
     text = f"💼 Заказы (всего: {len(orders['list'])}):\n\n"
     for i in range(max(0, len(orders["list"]) - 10), len(orders["list"])):
         o = orders["list"][i]
-        mark = f" 💰 ОПЛАЧЕН ({o.get('paid_method', '')})" if o.get("paid") else ""
-        text += f"№{i + 1} {o['date']} — {o['name']} [{STATUS_LABELS.get(o.get('status', 'new'))}]{mark}\n"
+        text += f"№{i + 1} {o['date']} — {o['name']} [{STATUS_LABELS.get(o.get('status', 'new'))}]\n"
         if o.get("type"):
             text += f"🎯 {o['type']} | ⏱ {o.get('deadline', '—')} | 💵 {o.get('budget', '—')}\n"
         text += f"{o['text']}\n📞 {o.get('contact', 'не указан')}\n"
         if o.get("ref_by"):
             text += f"🎁 Пришёл по рефералке (id {o['ref_by']}) — скидка {REF_DISCOUNT}%\n"
-        if o.get("sbp_claim") and not o.get("paid"):
-            text += f"❗ Заявил оплату СБП — проверь перевод: /payok {i + 1}\n"
         text += "\n"
     send_long(message.chat.id, text)
 
@@ -482,56 +441,6 @@ def status_cmd(message):
             bot.send_message(o["user_id"], f"🎉 Заказ №{num + 1} готов! Спасибо, что выбрали меня.\n\nОцени работу — это очень помогает 👇", reply_markup=kb)
     except Exception:
         bot.send_message(DEV_ID, "Клиент недоступен — уведомление не доставлено.")
-
-
-@bot.message_handler(commands=["payok"])
-def payok_cmd(message):
-    if not dev_only(message):
-        return
-    try:
-        num = int(message.text.replace("/payok", "").strip()) - 1
-    except ValueError:
-        num = -1
-    o = get_order(num)
-    if not o:
-        bot.reply_to(message, "Напиши номер заказа: /payok 1")
-        return
-    with LOCK:
-        o["paid"] = True
-        o["paid_method"] = "СБП"
-        o["paid_amount"] = f"{ORDER_PREPAY_RUB} ₽"
-        o["paid_date"] = now_str()
-        save("orders_data.json", orders)
-    bot.reply_to(message, f"✅ Заказ №{num + 1} помечен как оплаченный (СБП).")
-    try:
-        bot.send_message(o["user_id"], "💰 Предоплата подтверждена! Берусь за заказ в первую очередь — напишу, как возьмусь.")
-    except Exception:
-        pass
-
-
-@bot.message_handler(commands=["payno"])
-def payno_cmd(message):
-    if not dev_only(message):
-        return
-    try:
-        num = int(message.text.replace("/payno", "").strip()) - 1
-    except ValueError:
-        num = -1
-    o = get_order(num)
-    if not o:
-        bot.reply_to(message, "Напиши номер заказа: /payno 1")
-        return
-    with LOCK:
-        o["sbp_claim"] = False
-        save("orders_data.json", orders)
-    bot.reply_to(message, f"Отметку снял. Заказ №{num + 1} не оплачен.")
-    try:
-        bot.send_message(o["user_id"], (
-            f"Предоплату пока не нашёл 🤔 Проверь сумму ({ORDER_PREPAY_RUB} ₽) и номер ({SBP_PHONE}, {SBP_BANK}).\n"
-            "Если передумал — всё нормально, заявка работает без предоплаты."
-        ))
-    except Exception:
-        pass
 
 
 # ----- отзывы (админ) -----
@@ -740,12 +649,6 @@ def finish_order(uid, user, contact):
         text += f"\n\n🎁 Ты пришёл по приглашению — скидка {REF_DISCOUNT}% на этот заказ. Напомню в ответе."
     bot.send_message(uid, text, reply_markup=main_menu_kb())
 
-    kb = InlineKeyboardMarkup()
-    kb.add(InlineKeyboardButton(f"⭐ Предоплата {ORDER_PREPAY_STARS} ⭐", callback_data=f"paystars_{idx}"))
-    kb.add(InlineKeyboardButton(f"💳 СБП {ORDER_PREPAY_RUB} ₽", callback_data=f"paysbp_{idx}"))
-    kb.add(InlineKeyboardButton("Позже", callback_data="paylater"))
-    bot.send_message(uid, "💰 Предоплата — по желанию. Оплатишь — возьмусь за заказ в первую очередь.\nНе хочешь — заявка всё равно принята.", reply_markup=kb)
-
     try:
         extra = f"\n🎁 Пришёл от id {ref_by} — скидка {REF_DISCOUNT}% обоим" if ref_by and first_order else ""
         sent = bot.send_message(DEV_ID, (
@@ -818,82 +721,6 @@ def cb_resume(call):
         prompt_step(uid)
     else:
         begin_order(call.from_user)
-
-
-# ----- оплата -----
-
-@bot.callback_query_handler(func=lambda c: c.data and c.data.startswith("paystars_"))
-def cb_pay_stars(call):
-    o = get_order(call.data.split("_")[1], call.from_user.id)
-    if not o:
-        bot.answer_callback_query(call.id)
-        return
-    if o.get("paid"):
-        bot.answer_callback_query(call.id, "Заказ уже оплачен 🙂")
-        return
-    bot.answer_callback_query(call.id)
-    try:
-        bot.send_invoice(
-            call.from_user.id,
-            title="Предоплата за заказ",
-            description="Предоплата за заказ сайта",
-            invoice_payload=f"order_prepay_{call.data.split('_')[1]}",
-            provider_token="",
-            currency="XTR",
-            prices=[LabeledPrice(label="Предоплата за заказ", amount=ORDER_PREPAY_STARS)]
-        )
-    except Exception as e:
-        print("ОШИБКА счёта:", repr(e))
-        bot.send_message(call.from_user.id, "Не получилось выставить счёт 😕 Попробуй СБП или напиши мне.")
-
-
-@bot.callback_query_handler(func=lambda c: c.data and c.data.startswith("paysbp_"))
-def cb_pay_sbp(call):
-    idx = call.data.split("_")[1]
-    o = get_order(idx, call.from_user.id)
-    if not o:
-        bot.answer_callback_query(call.id)
-        return
-    bot.answer_callback_query(call.id)
-    kb = InlineKeyboardMarkup()
-    kb.add(InlineKeyboardButton("💳 Я оплатил (СБП)", callback_data=f"sbp_paid_{idx}"))
-    bot.send_message(call.from_user.id, (
-        f"💳 Перевод по СБП:\n\nСумма: {ORDER_PREPAY_RUB} ₽\nБанк: {SBP_BANK}\nНомер: {SBP_PHONE}\n\n"
-        "Переведи в приложении банка и нажми кнопку 👇"
-    ), reply_markup=kb)
-
-
-@bot.callback_query_handler(func=lambda c: c.data == "paylater")
-def cb_pay_later(call):
-    bot.answer_callback_query(call.id, "Хорошо, заявка принята и так 🙂")
-
-
-@bot.callback_query_handler(func=lambda c: c.data and c.data.startswith("sbp_paid_"))
-def sbp_paid_cb(call):
-    idx = call.data.split("_")[2]
-    o = get_order(idx, call.from_user.id)
-    if not o:
-        bot.answer_callback_query(call.id)
-        return
-    if o.get("sbp_claim") or o.get("paid"):
-        bot.answer_callback_query(call.id, "Заявка уже отправлена, ждём проверки 🙂")
-        return
-    with LOCK:
-        o["sbp_claim"] = True
-        save("orders_data.json", orders)
-    bot.answer_callback_query(call.id, "Отметил! Ждём проверки 🙂")
-    bot.send_message(call.message.chat.id, "❗ Принял! Проверю перевод и напишу подтверждение.")
-    try:
-        bot.send_message(DEV_ID, (
-            f"❗ ЗАЯВИЛ ОПЛАТУ ПО СБП!\n\n"
-            f"👤 {o['name']} (id {o['user_id']})\n"
-            f"💼 Заказ №{int(idx) + 1}\n"
-            f"💵 Сумма: {ORDER_PREPAY_RUB} ₽\n\n"
-            f"Подтвердить: /payok {int(idx) + 1}\n"
-            f"Отклонить: /payno {int(idx) + 1}"
-        ))
-    except Exception:
-        pass
 
 
 # ----- оценка и отзывы -----
@@ -999,8 +826,7 @@ def menu_buttons(message):
         else:
             text = "📦 Твои заказы:\n\n"
             for i, o in mine[-5:]:
-                pay = " 💰 оплачен" if o.get("paid") else ""
-                text += f"№{i + 1} от {o['date']} — {STATUS_LABELS.get(o.get('status', 'new'))}{pay}\n"
+                text += f"№{i + 1} от {o['date']} — {STATUS_LABELS.get(o.get('status', 'new'))}\n"
             bot.send_message(uid, text)
     elif t == "🎁 Пригласить друга":
         link = f"https://t.me/{BOT_USERNAME}?start=ref_{uid}"
@@ -1154,14 +980,12 @@ def send_daily_report():
     new_users = total - report_data.get("prev_total", 0)
     today_str = datetime.now().strftime("%d.%m.%Y")
     new_orders = sum(1 for o in orders["list"] if o["date"].startswith(today_str))
-    paid_today = sum(1 for o in orders["list"] if o.get("paid_date", "").startswith(today_str))
     try:
         bot.send_message(DEV_ID, (
             f"📈 Отчёт за {today_str}:\n\n"
             f"👥 Новых пользователей: {new_users}\n"
             f"🌍 Всего: {total}\n"
-            f"💼 Новых заказов: {new_orders}\n"
-            f"💰 Оплат за день: {paid_today}"
+            f"💼 Новых заказов: {new_orders}"
         ))
     except Exception:
         pass
