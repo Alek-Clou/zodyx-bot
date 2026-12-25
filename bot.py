@@ -1,6 +1,7 @@
 import telebot
 import json
 import os
+import re
 import time
 import threading
 import requests
@@ -19,6 +20,16 @@ DEV_ID = int(os.environ.get("DEV_ID", "7717764991"))
 SITE_LINK = "https://codepen.io/zflffgaw-the-builder/full/01a2359c-1e90-71c2-9692-42555ecc09ed"
 # Название, которое видит клиент вместо длинной ссылки (меняй как хочешь)
 SITE_NAME = "🌐 Открыть мой сайт"
+
+# ===== Продажа звёзд (оплата переводом по СБП, звёзды отправляешь ты вручную) =====
+# ВПИШИ СВОИ ПАКЕТЫ: (сколько звёзд, цена в ₽). Пока список пустой — раздел покажет «скоро».
+STAR_PACKS = [
+    # (50, 0),
+    # (100, 0),
+    # (500, 0),
+]
+SBP_PHONE = "+7 999 002 2856"
+SBP_BANK = "Сбербанк"
 
 REF_DISCOUNT = 10          # скидка (%) другу и тому, кто его пригласил
 
@@ -139,7 +150,7 @@ def dev_only(message):
 # ==================== МЕНЮ ====================
 
 MAIN_MENU = ["💼 Заказать сайт", "💰 Цены", "🌐 Портфолио", "⭐ Отзывы", "📋 Как заказать",
-             "📦 Мои заказы", "🎁 Пригласить друга", "🤖 ИИ вкл/выкл"]
+             "📦 Мои заказы", "🎁 Пригласить друга", "⭐ Купить звёзды", "🤖 ИИ вкл/выкл"]
 
 
 def main_menu_kb():
@@ -148,7 +159,7 @@ def main_menu_kb():
     kb.row("💰 Цены", "🌐 Портфолио")
     kb.row("⭐ Отзывы", "📋 Как заказать")
     kb.row("📦 Мои заказы", "🎁 Пригласить друга")
-    kb.row("🤖 ИИ вкл/выкл")
+    kb.row("⭐ Купить звёзды", "🤖 ИИ вкл/выкл")
     return kb
 
 
@@ -340,6 +351,8 @@ def admin_cmd(message):
         "/broadcast текст — рассылка (с подтверждением)\n"
         "/addreview Имя | 5 | Текст — добавить отзыв\n"
         "/revok N — одобрить отзыв клиента\n"
+        "/stars — заявки на покупку звёзд\n"
+        "/starok N — оплата звёзд подтверждена, /stardone N — звёзды отправлены, /starno N — оплата не найдена\n"
         "/ban, /unban, /bans — баны"
     ))
 
@@ -806,6 +819,7 @@ def menu_buttons(message):
     uid = message.from_user.id
     order_state.pop(uid, None)
     review_state.pop(uid, None)
+    stars_state.pop(uid, None)
     register_user(message.from_user)
     t = message.text
     if t == "💼 Заказать сайт":
@@ -836,6 +850,8 @@ def menu_buttons(message):
             f"🎁 Приведи друга — получите скидку {REF_DISCOUNT}% оба, когда он оформит заказ.\n\n"
             f"Твоя ссылка:\n{link}"
         ), reply_markup=kb)
+    elif t == "⭐ Купить звёзды":
+        show_star_packs(uid)
     elif t == "🤖 ИИ вкл/выкл":
         key = str(uid)
         with LOCK:
@@ -890,6 +906,166 @@ def review_text_step(message):
         bot.send_message(DEV_ID, f"📝 Новый отзыв №{n} ({o.get('rating', '?')}/5) от {message.from_user.first_name}:\n\n{text}\n\nОпубликовать: /revok {n}")
     except Exception:
         pass
+
+
+# ==================== ПОКУПКА ЗВЁЗД (СБП, выдача вручную) ====================
+
+star_orders = load("star_orders_data.json", {"list": []})
+stars_state = {}   # user_id -> {"pack": (звёзды, рубли)}
+
+STAR_STATUS = {"wait": "⏳ ждёт оплаты", "claim": "❗ заявил оплату", "paid": "💰 оплата подтверждена",
+               "done": "✅ звёзды отправлены", "no": "❌ оплата не найдена"}
+
+
+def show_star_packs(uid):
+    if not STAR_PACKS:
+        bot.send_message(uid, "⭐ Покупка звёзд скоро заработает. Загляни позже 🙂")
+        return
+    kb = InlineKeyboardMarkup(row_width=2)
+    kb.add(*[InlineKeyboardButton(f"⭐ {n} — {rub} ₽", callback_data=f"spack_{i}")
+             for i, (n, rub) in enumerate(STAR_PACKS)])
+    bot.send_message(uid, "⭐ Купить звёзды Telegram\nВыбери пакет, оплати переводом по СБП — я отправлю звёзды на твой аккаунт.",
+                     reply_markup=kb)
+
+
+def create_star_order(user, target):
+    st = stars_state.pop(user.id, None)
+    if not st:
+        return
+    n, rub = st["pack"]
+    with LOCK:
+        star_orders["list"].append({"user_id": user.id, "name": user.first_name, "stars": n, "rub": rub,
+                                    "target": target, "date": now_str(), "ts": time.time(), "status": "wait"})
+        idx = len(star_orders["list"]) - 1
+        save("star_orders_data.json", star_orders)
+    kb = InlineKeyboardMarkup()
+    kb.add(InlineKeyboardButton("💳 Я оплатил", callback_data=f"spaid_{idx}"))
+    bot.send_message(user.id, (
+        f"💳 Оплата по СБП:\n\nСумма: {rub} ₽\nБанк: {SBP_BANK}\nНомер: {SBP_PHONE}\n"
+        f"Комментарий к переводу (если банк позволяет): ЗВЁЗДЫ-{idx + 1}\n\n"
+        f"Получишь: ⭐ {n} на {target}\n\nПосле перевода нажми кнопку 👇"), reply_markup=kb)
+
+
+@bot.callback_query_handler(func=lambda c: c.data and c.data.startswith("spack_"))
+def cb_star_pack(call):
+    bot.answer_callback_query(call.id)
+    try:
+        i = int(call.data.split("_")[1])
+        n, rub = STAR_PACKS[i] if i >= 0 else (None, None)
+    except (ValueError, IndexError, TypeError):
+        return
+    if not n:
+        return
+    uid = call.from_user.id
+    stars_state[uid] = {"pack": (n, rub)}
+    kb = None
+    if call.from_user.username:
+        kb = InlineKeyboardMarkup()
+        kb.add(InlineKeyboardButton(f"✅ На мой @{call.from_user.username}", callback_data="suser_me"))
+    bot.send_message(uid, f"Пакет: ⭐ {n} за {rub} ₽.\nНапиши @юзернейм аккаунта, куда отправить звёзды (или «отмена»).",
+                     reply_markup=kb)
+
+
+@bot.callback_query_handler(func=lambda c: c.data == "suser_me")
+def cb_star_me(call):
+    bot.answer_callback_query(call.id)
+    if call.from_user.id in stars_state and call.from_user.username:
+        create_star_order(call.from_user, "@" + call.from_user.username)
+
+
+@bot.message_handler(func=lambda m: _plain_text(m) and m.from_user.id in stars_state)
+def star_username_step(message):
+    uid = message.from_user.id
+    text = message.text.strip()
+    if text.lower() in ("отмена", "cancel"):
+        stars_state.pop(uid, None)
+        bot.reply_to(message, "Отменил 🙂")
+        return
+    target = text if text.startswith("@") else "@" + text
+    if not re.fullmatch(r"@[A-Za-z0-9_]{5,32}", target):
+        bot.reply_to(message, "Не похоже на юзернейм. Напиши в формате @username (или «отмена»).")
+        return
+    create_star_order(message.from_user, target)
+
+
+@bot.callback_query_handler(func=lambda c: c.data and c.data.startswith("spaid_"))
+def cb_star_paid(call):
+    try:
+        idx = int(call.data.split("_")[1])
+        o = star_orders["list"][idx] if idx >= 0 else None
+    except (ValueError, IndexError):
+        o = None
+    if not o or o["user_id"] != call.from_user.id:
+        bot.answer_callback_query(call.id)
+        return
+    if o["status"] != "wait":
+        bot.answer_callback_query(call.id, "Уже отправлено на проверку 🙂")
+        return
+    with LOCK:
+        o["status"] = "claim"
+        save("star_orders_data.json", star_orders)
+    bot.answer_callback_query(call.id, "Отметил! Проверяю 🙂")
+    bot.send_message(call.from_user.id, "❗ Принял! Проверю перевод и напишу, как только отправлю звёзды.")
+    try:
+        bot.send_message(DEV_ID, (
+            f"⭐ ЗАЯВКА НА ЗВЁЗДЫ №{idx + 1}\n\n👤 {o['name']} (id {o['user_id']})\n"
+            f"⭐ {o['stars']} → {o['target']}\n💵 {o['rub']} ₽ (комментарий: ЗВЁЗДЫ-{idx + 1})\n\n"
+            f"Оплата пришла: /starok {idx + 1}\nНе нашёл: /starno {idx + 1}"))
+    except Exception:
+        pass
+
+
+def _star_arg(message):
+    try:
+        n = int(message.text.split()[1]) - 1
+    except (IndexError, ValueError):
+        return None, None
+    if n < 0 or n >= len(star_orders["list"]):
+        return None, None
+    return n, star_orders["list"][n]
+
+
+@bot.message_handler(commands=["stars"])
+def stars_list_cmd(message):
+    if not dev_only(message):
+        return
+    if not star_orders["list"]:
+        bot.reply_to(message, "Заявок на звёзды пока нет.")
+        return
+    text = "⭐ Заявки на звёзды:\n\n"
+    for i in range(max(0, len(star_orders["list"]) - 10), len(star_orders["list"])):
+        o = star_orders["list"][i]
+        text += f"№{i + 1} {o['date']} — {o['name']}: ⭐ {o['stars']} → {o['target']}, {o['rub']} ₽ [{STAR_STATUS[o['status']]}]\n"
+    send_long(message.chat.id, text)
+
+
+@bot.message_handler(commands=["starok", "stardone", "starno"])
+def star_status_cmd(message):
+    if not dev_only(message):
+        return
+    n, o = _star_arg(message)
+    if o is None:
+        bot.reply_to(message, "Напиши номер заявки, например: /starok 1")
+        return
+    cmd = message.text.split()[0].lstrip("/").split("@")[0]
+    new = {"starok": "paid", "stardone": "done", "starno": "no"}[cmd]
+    with LOCK:
+        o["status"] = new
+        save("star_orders_data.json", star_orders)
+    bot.reply_to(message, f"Заявка №{n + 1}: {STAR_STATUS[new]}")
+    msgs = {
+        "paid": f"💰 Оплату получил! Отправляю ⭐ {o['stars']} на {o['target']} — напишу, когда будет готово.",
+        "done": f"✅ Готово! ⭐ {o['stars']} отправлены на {o['target']}. Спасибо за покупку!",
+        "no": f"Перевод пока не нашёл 🤔 Проверь сумму ({o['rub']} ₽) и номер ({SBP_PHONE}, {SBP_BANK}) и нажми «Я оплатил» ещё раз или напиши мне.",
+    }
+    if new == "no":
+        with LOCK:
+            o["status"] = "wait"
+            save("star_orders_data.json", star_orders)
+    try:
+        bot.send_message(o["user_id"], msgs[new], reply_markup=None)
+    except Exception:
+        bot.send_message(DEV_ID, "Клиент недоступен — уведомление не доставлено.")
 
 
 # ==================== ИИ-ЧАТ: обычные сообщения ====================
