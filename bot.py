@@ -358,6 +358,7 @@ def admin_cmd(message):
         "/broadcast текст — рассылка (с подтверждением)\n"
         "/addreview Имя | 5 | Текст — добавить отзыв\n"
         "/revok N — одобрить отзыв клиента\n"
+        "/setpacks 50=90 100=170 — задать пакеты звёзд (звёзды=цена в ₽), /setpacks clear — убрать\n"
         "/stars — заявки на покупку звёзд\n"
         "/starok N — оплата звёзд подтверждена, /stardone N — звёзды отправлены, /starno N — оплата не найдена\n"
         "/ban, /unban, /bans — баны"
@@ -920,6 +921,10 @@ def review_text_step(message):
 star_orders = load("star_orders_data.json", {"list": []})
 stars_state = {}   # user_id -> {"pack": (звёзды, рубли)}
 
+_saved_packs = load("star_packs.json", None)
+if _saved_packs:
+    STAR_PACKS[:] = [tuple(x) for x in _saved_packs]   # пакеты, заданные командой /setpacks
+
 STAR_STATUS = {"wait": "⏳ ждёт оплаты", "claim": "❗ заявил оплату", "paid": "💰 оплата подтверждена",
                "done": "✅ звёзды отправлены", "no": "❌ оплата не найдена"}
 
@@ -1113,6 +1118,42 @@ def successful_payment(message):
             f"Отправь звёзды, затем: /stardone {idx + 1}"))
     except Exception:
         pass
+
+
+@bot.message_handler(commands=["setpacks"])
+def setpacks_cmd(message):
+    if not dev_only(message):
+        return
+    arg = message.text.partition(" ")[2].strip()
+    usage = ("Формат: /setpacks 50=90 100=170 500=800\n(звёзды=цена в ₽, через пробел)\n"
+             "Убрать все пакеты: /setpacks clear")
+    cur = ", ".join(f"⭐{n}={rub}₽" for n, rub in STAR_PACKS) or "не заданы"
+    if not arg:
+        bot.reply_to(message, f"Сейчас пакеты: {cur}\n\n{usage}")
+        return
+    if arg.lower() == "clear":
+        STAR_PACKS[:] = []
+        save("star_packs.json", [])
+        bot.reply_to(message, "Пакеты убраны — раздел покажет «скоро».")
+        return
+    packs = []
+    try:
+        for part in arg.split():
+            n, rub = part.split("=")
+            n, rub = int(n), float(rub.replace(",", "."))
+            if n <= 0 or rub <= 0:
+                raise ValueError
+            packs.append((n, int(rub) if rub == int(rub) else rub))
+    except ValueError:
+        bot.reply_to(message, "Не понял формат 🤔\n" + usage)
+        return
+    if len(packs) > 12:
+        bot.reply_to(message, "Слишком много пакетов — максимум 12.")
+        return
+    STAR_PACKS[:] = packs
+    save("star_packs.json", [list(x) for x in packs])
+    bot.reply_to(message, "✅ Пакеты сохранены: " + ", ".join(f"⭐{n}={rub}₽" for n, rub in packs) +
+                 "\nПроверь раздел «⭐ Купить звёзды».")
 
 
 def _star_arg(message):
