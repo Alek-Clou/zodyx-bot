@@ -30,6 +30,9 @@ STAR_PACKS = [
 ]
 SBP_PHONE = "+7 999 002 2856"
 SBP_BANK = "Сбербанк"
+# Где ты покупаешь звёзды для клиентов — кнопка в уведомлении о заявке откроет этого бота
+STAR_SUPPLIER_URL = "https://t.me/mops"
+FRAGMENT_URL = "https://fragment.com/stars"   # покупка звёзд за TON, можно сразу на чужой @юзернейм
 
 # Оплата картой через Telegram Payments (токен из @BotFather → Payments, например ЮKassa)
 PAY_PROVIDER_TOKEN = os.environ.get("PAY_PROVIDER_TOKEN", "")
@@ -360,6 +363,7 @@ def admin_cmd(message):
         "/revok N — одобрить отзыв клиента\n"
         "/setpacks 50=90 100=170 — задать пакеты звёзд (звёзды=цена в ₽), /setpacks clear — убрать\n"
         "/stars — заявки на покупку звёзд\n"
+        "/fragreset N — разрешить повторную автопокупку после ошибки (сначала проверь кошелёк!)\n"
         "/starok N — оплата звёзд подтверждена, /stardone N — звёзды отправлены, /starno N — оплата не найдена\n"
         "/ban, /unban, /bans — баны"
     ))
@@ -929,6 +933,24 @@ STAR_STATUS = {"wait": "⏳ ждёт оплаты", "claim": "❗ заявил �
                "done": "✅ звёзды отправлены", "no": "❌ оплата не найдена"}
 
 
+# ----- автопокупка на Fragment (необязательно) -----
+# Включается, только если заданы обе переменные окружения. Используй ОТДЕЛЬНЫЙ кошелёк с небольшой суммой.
+FRAGMENT_SEED = os.environ.get("FRAGMENT_SEED", "")          # seed-фраза TON-кошелька (24 слова)
+FRAGMENT_COOKIES = os.environ.get("FRAGMENT_COOKIES", "")    # cookies Fragment в формате JSON
+FRAGMENT_MAX_STARS = int(os.environ.get("FRAGMENT_MAX_STARS", "500"))   # лимит одной покупки
+FRAGMENT_ENABLED = bool(FRAGMENT_SEED and FRAGMENT_COOKIES)
+fragment_lock = threading.Lock()
+
+
+def star_supplier_kb(idx=None):
+    kb = InlineKeyboardMarkup()
+    if FRAGMENT_ENABLED and idx is not None:
+        kb.add(InlineKeyboardButton("⚡ Купить автоматически (Fragment)", callback_data=f"fbuy_{idx}"))
+    kb.add(InlineKeyboardButton("🛒 Купить на Fragment", url=FRAGMENT_URL))
+    kb.add(InlineKeyboardButton("🛒 Купить в @mops", url=STAR_SUPPLIER_URL))
+    return kb
+
+
 def show_star_packs(uid):
     if not STAR_PACKS:
         bot.send_message(uid, "⭐ Покупка звёзд скоро заработает. Загляни позже 🙂")
@@ -1025,7 +1047,7 @@ def cb_star_paid(call):
         bot.send_message(DEV_ID, (
             f"⭐ ЗАЯВКА НА ЗВЁЗДЫ №{idx + 1}\n\n👤 {o['name']} (id {o['user_id']})\n"
             f"⭐ {o['stars']} → {o['target']}\n💵 {o['rub']} ₽ (комментарий: ЗВЁЗДЫ-{idx + 1})\n\n"
-            f"Оплата пришла: /starok {idx + 1}\nНе нашёл: /starno {idx + 1}"))
+            f"Оплата пришла: /starok {idx + 1}\nНе нашёл: /starno {idx + 1}"), reply_markup=star_supplier_kb())
     except Exception:
         pass
 
@@ -1115,7 +1137,7 @@ def successful_payment(message):
         bot.send_message(DEV_ID, (
             f"💰 ОПЛАТА КАРТОЙ — заявка на звёзды №{idx + 1}\n\n👤 {o['name']} (id {o['user_id']})\n"
             f"⭐ {o['stars']} → {o['target']}\n💵 {sp.total_amount / 100:.0f} ₽\n\n"
-            f"Отправь звёзды, затем: /stardone {idx + 1}"))
+            f"Отправь звёзды, затем: /stardone {idx + 1}"), reply_markup=star_supplier_kb(idx))
     except Exception:
         pass
 
@@ -1166,6 +1188,81 @@ def _star_arg(message):
     return n, star_orders["list"][n]
 
 
+def _fragment_buy(idx):
+    o = star_orders["list"][idx]
+    with fragment_lock:
+        try:
+            from FragmentAPI import FragmentClient   # pip install fragment-api-py==5.0.1
+            client = FragmentClient(seed=FRAGMENT_SEED, cookies=json.loads(FRAGMENT_COOKIES))
+            result = client.purchase_stars(o["target"], int(o["stars"]), payment_method="ton")
+            state = "sent"
+            text = (f"✅ Fragment принял покупку: ⭐ {o['stars']} → {o['target']}\n"
+                    f"Ответ: {repr(result)[:300]}\n\n"
+                    f"Проверь кошелёк/Fragment и напиши /stardone {idx + 1}, чтобы уведомить клиента.")
+        except Exception as e:
+            state = "error"
+            text = (f"⚠️ Ошибка автопокупки заявки №{idx + 1}: {e!r}\n\n"
+                    f"ПЕРЕД повтором проверь кошелёк и Fragment — деньги могли уйти. "
+                    f"Если не ушли: /fragreset {idx + 1}")
+    text = text.replace(FRAGMENT_SEED, "***")
+    with LOCK:
+        o["fragment_state"] = state
+        save("star_orders_data.json", star_orders)
+    try:
+        bot.send_message(DEV_ID, text)
+    except Exception:
+        pass
+
+
+@bot.callback_query_handler(func=lambda c: c.data and c.data.startswith("fbuy_"))
+def cb_fragment_buy(call):
+    if call.from_user.id != DEV_ID:
+        bot.answer_callback_query(call.id)
+        return
+    try:
+        idx = int(call.data.split("_")[1])
+        o = star_orders["list"][idx] if idx >= 0 else None
+    except (ValueError, IndexError):
+        o = None
+    if o is None:
+        bot.answer_callback_query(call.id)
+        return
+    if not FRAGMENT_ENABLED:
+        bot.answer_callback_query(call.id, "Автопокупка не настроена", show_alert=True)
+        return
+    if o["status"] != "paid":
+        bot.answer_callback_query(call.id, "Сначала подтверди оплату (/starok)", show_alert=True)
+        return
+    if o.get("fragment_state"):
+        bot.answer_callback_query(call.id, f"Уже было: {o['fragment_state']}. Повтор — только через /fragreset", show_alert=True)
+        return
+    if not 50 <= int(o["stars"]) <= FRAGMENT_MAX_STARS:
+        bot.answer_callback_query(call.id, f"Лимит автопокупки: от 50 до {FRAGMENT_MAX_STARS} ⭐", show_alert=True)
+        return
+    with LOCK:
+        o["fragment_state"] = "buying"   # ставим ДО покупки, чтобы не купить дважды
+        save("star_orders_data.json", star_orders)
+    bot.answer_callback_query(call.id, "Покупаю…")
+    threading.Thread(target=_fragment_buy, args=(idx,), daemon=True).start()
+
+
+@bot.message_handler(commands=["fragreset"])
+def fragreset_cmd(message):
+    if not dev_only(message):
+        return
+    n, o = _star_arg(message)
+    if o is None:
+        bot.reply_to(message, "Напиши номер заявки: /fragreset 1")
+        return
+    if o.get("fragment_state") != "error":
+        bot.reply_to(message, "Сбросить можно только заявку со статусом «ошибка».")
+        return
+    with LOCK:
+        o.pop("fragment_state", None)
+        save("star_orders_data.json", star_orders)
+    bot.reply_to(message, f"Заявка №{n + 1}: можно покупать снова (кнопка в уведомлении или /starok {n + 1}).")
+
+
 @bot.message_handler(commands=["stars"])
 def stars_list_cmd(message):
     if not dev_only(message):
@@ -1194,6 +1291,8 @@ def star_status_cmd(message):
         o["status"] = new
         save("star_orders_data.json", star_orders)
     bot.reply_to(message, f"Заявка №{n + 1}: {STAR_STATUS[new]}")
+    if new == "paid":
+        bot.send_message(DEV_ID, f"Купить ⭐ {o['stars']} для {o['target']}:", reply_markup=star_supplier_kb(n))
     msgs = {
         "paid": f"💰 Оплату получил! Отправляю ⭐ {o['stars']} на {o['target']} — напишу, когда будет готово.",
         "done": f"✅ Готово! ⭐ {o['stars']} отправлены на {o['target']}. Спасибо за покупку!",
